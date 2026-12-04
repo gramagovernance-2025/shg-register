@@ -30,9 +30,25 @@ Document types:
 - empty_template: Blank printed form with no handwritten data
 - other: Anything else
 
-meeting_date is DD/MM/YYYY or null.`;
+meeting_date is DD/MM/YYYY or null.
+
+Also judge PHOTO QUALITY: could a careful person reliably read the handwritten names and numbers
+on the meeting pages from this photo? Set readable=false only if important parts cannot be read
+reliably. problem is the main reason (none if readable):
+- blurry: out of focus or shaken
+- cut_off: part of the table or totals is outside the photo
+- too_dark: too dark or underexposed
+- glare: light reflection hides writing
+- not_a_register: not a page from an SHG meeting register
+- other: anything else (explain in note)
+note is one short English sentence for the community mobiliser, e.g. "The right side of the table is cut off."`;
 
 export const CLASSIFY_SCHEMA = obj({
+  photo_quality: obj({
+    readable: { type: "boolean" },
+    problem: { type: "string", enum: ["none", "blurry", "cut_off", "too_dark", "glare", "not_a_register", "other"] },
+    note: str,
+  }),
   pages: arr(obj({
     position: { type: "string", enum: ["left", "right", "full"] },
     type: {

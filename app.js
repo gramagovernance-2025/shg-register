@@ -87,6 +87,29 @@ async function shrinkPhoto(file, maxEdge = 2576, quality = 0.85) {
   return file;
 }
 
+// ─── Upload one photo to a meeting and start reading it ───
+async function uploadPhoto(submissionId, file, pageNo) {
+  const blob = await shrinkPhoto(file);
+  const path = `${submissionId}/${String(pageNo).padStart(2, '0')}_${Date.now()}.jpg`;
+  const up = await sb.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: 'image/jpeg' });
+  if (up.error) throw up.error;
+  const { data, error } = await sb.from('photos')
+    .insert({ submission_id: submissionId, page_no: pageNo, storage_path: path }).select('id').single();
+  if (error) throw error;
+  await startProcessing(data.id);   // the server answers at once and keeps reading in the background
+  return data.id;
+}
+
+// Why a photo needs to be retaken (set by the quality check)
+const RETAKE_REASONS = {
+  blurry: 'फोटो धुंधली है / Photo is blurry',
+  cut_off: 'पेज का कुछ हिस्सा फोटो से बाहर है / Part of the page is cut off',
+  too_dark: 'फोटो बहुत अंधेरी है / Photo is too dark',
+  glare: 'रोशनी की चमक से लिखावट छिप रही है / Glare hides the writing',
+  not_a_register: 'यह बैठक रजिस्टर का पेज नहीं लगता / This does not look like a meeting register page',
+  other: 'फोटो पढ़ी नहीं जा सकी / Photo could not be read',
+};
+
 // ─── Start reading a photo (Edge Function answers immediately) ───
 async function startProcessing(photoId) {
   const { error } = await sb.functions.invoke('process-photo', { body: { photoId } });

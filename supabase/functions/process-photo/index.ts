@@ -104,6 +104,19 @@ async function processPhoto(admin: any, photo: any) {
     const pages = (seen.pages as any[]) ?? [];
     const types = [...new Set(pages.map((p) => p.type))].filter((t) => t in EXTRACT);
 
+    // Unreadable photo, or no meeting page on it: ask for a retake and skip
+    // the (more expensive) extraction.
+    // deno-lint-ignore no-explicit-any
+    const quality = (seen.photo_quality as any) ?? { readable: true, problem: "none", note: "" };
+    if (!quality.readable || !types.length) {
+      const problem = !types.length && quality.readable ? "not_a_register" : quality.problem;
+      await admin.from("photos").update({
+        status: "retake", error: JSON.stringify({ problem, note: quality.note || "" }), pages, model: MODEL,
+        input_tokens: usage.input, output_tokens: usage.output, processed_at: new Date().toISOString(),
+      }).eq("id", photo.id);
+      return;
+    }
+
     // 2. Extract each meeting-record type, in parallel to save time.
     const extracted = await Promise.all(
       types.map((t) => askClaude(client, image, EXTRACT[t].prompt, EXTRACT[t].schema, usage)

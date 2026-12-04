@@ -67,6 +67,7 @@ function render() {
     const { photos: ph, recs } = bySub(s.id);
     const pending = ph.filter(p => p.status === 'queued' || p.status === 'processing').length;
     const failed = ph.filter(p => p.status === 'error').length;
+    const retake = ph.filter(p => p.status === 'retake').length;
     const flagged = recs.filter(r => r.flags && r.flags.length).length;
     return `<tr>
       <td><a href="meeting.html?id=${s.id}">${fmtTime(s.created_at)}</a></td>
@@ -75,7 +76,7 @@ function render() {
       <td>${ph.length}</td><td>${recs.length}</td>
       <td>${recs.filter(r => r.confirmed).length} / ${recs.length}</td>
       <td>${flagged ? '⚠ ' + flagged : ''}</td>
-      <td>${pending ? '⏳ ' + pending + ' waiting ' : ''}${failed ? `<span class="error">❌ ${failed} failed</span>` : ''}</td>
+      <td>${pending ? '⏳ ' + pending + ' waiting ' : ''}${failed ? `<span class="error">❌ ${failed} failed</span> ` : ''}${retake ? `<span class="error">📷 ${retake} retake</span>` : ''}</td>
     </tr>`;
   }).join('') : '<tr><td colspan="10">No submissions yet.</td></tr>';
 

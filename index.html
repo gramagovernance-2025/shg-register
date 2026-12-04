@@ -131,15 +131,7 @@
       for (let i = 0; i < chosen.length; i++) {
         if (uploaded[i]) continue;
         status.textContent = `फोटो भेज रहे हैं / Uploading photo ${i + 1} of ${chosen.length}…`;
-        const blob = await shrinkPhoto(chosen[i]);
-        const path = `${submissionId}/${String(i + 1).padStart(2, '0')}_${Date.now()}.jpg`;
-        const up = await sb.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: 'image/jpeg' });
-        if (up.error) throw up.error;
-        const { data, error } = await sb.from('photos')
-          .insert({ submission_id: submissionId, page_no: i + 1, storage_path: path }).select('id').single();
-        if (error) throw error;
-        uploaded[i] = data.id;
-        await startProcessing(data.id);   // the server answers at once and keeps reading in the background
+        uploaded[i] = await uploadPhoto(submissionId, chosen[i], i + 1);
       }
       location.href = 'meeting.html?id=' + submissionId;
     } catch (err) {

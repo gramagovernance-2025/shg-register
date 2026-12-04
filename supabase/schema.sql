@@ -34,7 +34,7 @@ create table if not exists photos (
   page_no int,
   storage_path text not null,
   status text not null default 'queued'
-    check (status in ('queued', 'processing', 'done', 'error')),
+    check (status in ('queued', 'processing', 'done', 'error', 'retake')),
   error text,
   pages jsonb,                 -- what the model saw on the photo
   model text,

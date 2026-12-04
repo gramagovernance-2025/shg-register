@@ -119,6 +119,14 @@ function photoStatus(p, recs) {
   if (p.status === 'queued') return '⏳ कतार में / Waiting';
   if (p.status === 'processing') return stale ? `<span class="error">बहुत देर हो गई / Taking too long</span><br>${retry}` : '⏳ पढ़ रहे हैं / Reading…';
   if (p.status === 'error') return `<span class="error">❌ नहीं पढ़ पाए / Could not read: ${esc(p.error)}</span><br>${retry}`;
+  if (p.status === 'retake') {
+    let info = {};
+    try { info = JSON.parse(p.error || '{}'); } catch (e) { /* plain text */ }
+    const reason = RETAKE_REASONS[info.problem] || RETAKE_REASONS.other;
+    return `<span class="error">📷 दोबारा फोटो लें / Please retake this photo</span><br>
+      <strong>${esc(reason)}</strong>${info.note ? `<br><span class="hint">${esc(info.note)}</span>` : ''}<br>
+      <button type="button" onclick="document.getElementById('add-camera').click()">📷 दोबारा लें / Retake</button>`;
+  }
   if (!recs.length) {
     const seen = (p.pages || []).map(x => x.type).join(', ');
     return `<span class="error">इस फोटो में बैठक का पेज नहीं मिला / No meeting page found in this photo${seen ? ' (' + esc(seen) + ')' : ''}</span><br>${retry}`;
@@ -165,6 +173,19 @@ async function load(savedId) {
         ${recs.map(r => recordForm(r, savedId)).join('')}
       </section>`;
     }).join('')}
+    <section class="card">
+      <h2>और फोटो जोड़ें / Add or retake photos</h2>
+      <p class="hint">इसी बैठक में नई फोटो जोड़ें (जैसे धुंधली फोटो की जगह) / Add photos to this same meeting (e.g. to replace a blurry one).</p>
+      <div class="photo-buttons">
+        <label class="button">📷 फोटो लें / Take photo
+          <input id="add-camera" type="file" accept="image/*" capture="environment" hidden onchange="addPhotos(this)">
+        </label>
+        <label class="button">🖼️ गैलरी से / From gallery
+          <input id="add-gallery" type="file" accept="image/*" multiple hidden onchange="addPhotos(this)">
+        </label>
+      </div>
+      <p id="add-status" class="hint"></p>
+    </section>
     <p><a class="button" href="index.html">+ नई बैठक / New meeting</a></p>`;
 
   document.querySelectorAll('form.record').forEach(f => {
@@ -246,6 +267,26 @@ async function saveRecord(ev) {
     return;
   }
   await load(r.id);
+}
+
+async function addPhotos(input) {
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length) return;
+  const status = document.getElementById('add-status');
+  let next = Math.max(0, ...photos.map(p => p.page_no || 0)) + 1;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      status.textContent = `फोटो भेज रहे हैं / Uploading photo ${i + 1} of ${files.length}…`;
+      await uploadPhoto(sid, files[i], next++);
+    }
+  } catch (err) {
+    console.error(err);
+    status.textContent = 'भेजने में दिक्कत / Upload problem — please try again when you have signal.';
+    return;
+  }
+  await load();
+  poll();
 }
 
 async function retry(photoId) {
