@@ -128,7 +128,11 @@ function recordForm(r, savedId) {
 function photoStatus(p, recs) {
   const stale = p.status === 'processing' && Date.now() - Date.parse(p.started_at || 0) > STALE_MS;
   const retry = `<button type="button" onclick="retry('${p.id}')">${T('फिर से', 'Retry')}</button>`;
-  if (p.status === 'queued') return '⏳ ' + T('कतार में', 'Waiting');
+  if (p.status === 'queued') {
+    // Reading should start within seconds of upload; offer Retry if it never did.
+    const stuck = Date.now() - Date.parse(p.created_at || 0) > 60 * 1000;
+    return '⏳ ' + T('कतार में', 'Waiting') + (stuck ? `<br>${retry}` : '');
+  }
   if (p.status === 'processing') return stale ? `<span class="error">${T('बहुत देर हो गई', 'Taking too long')}</span><br>${retry}` : '⏳ ' + T('पढ़ रहे हैं…', 'Reading…');
   if (p.status === 'error') return `<span class="error">❌ ${T('नहीं पढ़ पाए', 'Could not read')}: ${esc(p.error)}</span><br>${retry}`;
   if (p.status === 'retake') {

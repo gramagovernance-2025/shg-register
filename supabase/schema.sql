@@ -115,6 +115,9 @@ grant select, delete on records to authenticated;
 grant update (data, flags, confirmed, edited, updated_at, updated_by) on records to authenticated;
 grant execute on function is_member() to authenticated;
 grant execute on function is_admin() to authenticated;
+-- The process-photo function uses the service role; it needs table access too.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on profiles, submissions, photos, records to service_role;
 
 -- ─── PHOTO STORAGE (private bucket) ────────────────────────
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
