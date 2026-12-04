@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>बैठक — SHG रजिस्टर</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="partners"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
+  <header>
+    <a class="brand" href="index.html">SHG रजिस्टर</a>
+    <nav id="nav" hidden>
+      <a href="index.html">नया / New</a>
+      <a href="all.html">सभी / All</a>
+      <button class="linklike" onclick="logout()">बाहर / Log out</button>
+    </nav>
+  </header>
+  <main id="main"><p class="loading">लोड हो रहा है… / Loading…</p></main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+const STALE_MS = 5 * 60 * 1000;
+const sid = qs('id');
+let photos = [], records = [], dirty = false, lastStatus = '';
+
+// ─── Form fields ───
+function field(name, value, lowConf, cls = '') {
+  const unsure = lowConf.has(name) ? ' unsure' : '';
+  const num = cls.includes('num') ? ' inputmode="decimal"' : '';
+  return `<input name="${esc(name)}" value="${esc(value)}" class="${cls}${unsure}"${num}>`;
+}
+const bad3 = (a, b, c) => isNum(a) && isNum(b) && isNum(c) && a + b !== c;
+
+function attendanceForm(d, lc) {
+  const members = d.members || [];
+  const rows = [...members, {}, {}].map((m, i) => {
+    const pre = `members[${i}].`;
+    const isNew = !Object.keys(m).length;
+    const mismatch = bad3(m.previous_savings, m.today_savings, m.total_savings);
+    const sel = v => (m.attendance === v ? ' selected' : '');
+    return `<tr class="${mismatch ? 'mismatch' : ''}${isNew ? ' new-row' : ''}">
+      <td>${field(pre + 'serial_number', m.serial_number, lc, 'num tiny')}</td>
+      <td>${field(pre + 'name', m.name, lc, 'name')}</td>
+      <td><select name="${pre}attendance" class="${lc.has(pre + 'attendance') ? 'unsure' : ''}">
+            <option value=""></option><option value="P"${sel('P')}>P</option><option value="A"${sel('A')}>A</option>
+          </select></td>
+      <td>${field(pre + 'previous_savings', m.previous_savings, lc, 'num')}</td>
+      <td>${field(pre + 'today_savings', m.today_savings, lc, 'num')}</td>
+      <td>${field(pre + 'total_savings', m.total_savings, lc, 'num')}</td>
+      <td>${isNew ? '' : `<input type="checkbox" name="${pre}delete" title="हटाएँ / delete">`}</td>
+    </tr>`;
+  }).join('');
+  return `<input type="hidden" name="n_members" value="${members.length + 2}">
+    <div class="table-wrap"><table class="edit">
+      <thead><tr><th>#</th><th>नाम / Name</th><th>P/A</th><th>पिछला<br>Prev</th><th>आज<br>Today</th><th>कुल<br>Total</th><th>✕</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <p class="hint">नीचे की खाली पंक्तियों में छूटे सदस्य जोड़ें / Add missing members in the blank rows.</p>`;
+}
+
+function minutesForm(d, lc) {
+  const fin = d.financial_summary || {};
+  const loans = d.loan_transactions || [];
+  const fbad = bad3(fin.opening_savings, fin.today_collection, fin.closing_balance);
+  const loanRows = [...loans, {}, {}].map((ln, i) => {
+    const pre = `loan_transactions[${i}].`;
+    const isNew = !Object.keys(ln).length;
+    return `<tr class="${isNew ? 'new-row' : ''}">
+      <td>${field(pre + 'member_name', ln.member_name, lc, 'name')}</td>
+      <td>${field(pre + 'amount', ln.amount, lc, 'num')}</td>
+      <td>${field(pre + 'lender', ln.lender, lc)}</td>
+      <td>${field(pre + 'notes', ln.notes, lc)}</td>
+      <td>${isNew ? '' : `<input type="checkbox" name="${pre}delete" title="हटाएँ / delete">`}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="row2">
+      <label>उपस्थित / Present ${field('members_present', d.members_present, lc, 'num')}</label>
+      <label>अनुपस्थित / Absent ${field('members_absent', d.members_absent, lc, 'num')}</label>
+    </div>
+    <div class="row3 ${fbad ? 'mismatch' : ''}">
+      <label>पिछला बचत / Opening ${field('financial_summary.opening_savings', fin.opening_savings, lc, 'num')}</label>
+      <label>आज का बचत / Today ${field('financial_summary.today_collection', fin.today_collection, lc, 'num')}</label>
+      <label>कुल / Closing ${field('financial_summary.closing_balance', fin.closing_balance, lc, 'num')}</label>
+    </div>
+    <label>चर्चा के विषय (एक पंक्ति में एक) / Agenda items (one per line)
+      <textarea name="agenda_items" rows="4">${esc((d.agenda_items || []).join('\n'))}</textarea>
+    </label>
+    <h3>ऋण / Loans</h3>
+    <input type="hidden" name="n_loans" value="${loans.length + 2}">
+    <div class="table-wrap"><table class="edit">
+      <thead><tr><th>सदस्य / Member</th><th>राशि / Amount</th><th>किससे / Lender</th><th>टिप्पणी / Notes</th><th>✕</th></tr></thead>
+      <tbody>${loanRows}</tbody></table></div>
+    <label>सारांश / Summary
+      <textarea name="raw_notes" rows="3">${esc(d.raw_notes)}</textarea>
+    </label>`;
+}
+
+function recordForm(r, savedId) {
+  const d = r.data, lc = new Set(d.low_confidence_fields || []);
+  const title = r.type === 'meeting_attendance_table' ? 'उपस्थिति और बचत / Attendance &amp; savings' : 'बैठक कार्यवाही / Meeting minutes';
+  return `<form class="record" id="rec-${r.id}" data-id="${r.id}">
+    <h2>${title}${r.confirmed ? ' <span class="tag ok">✔ पुष्टि / Confirmed</span>' : ''}</h2>
+    ${savedId === r.id ? '<p class="saved">सेव हो गया / Saved</p>' : ''}
+    ${r.flags.length ? `<ul class="flags">${r.flags.map(f => `<li>⚠ ${esc(f)}</li>`).join('')}</ul>` : ''}
+    <div class="row2">
+      <label>तारीख / Date ${field('meeting_date', d.meeting_date, lc)}</label>
+      <label>बैठक संख्या / No. ${field('meeting_number', d.meeting_number, lc, 'num')}</label>
+    </div>
+    ${r.type === 'meeting_attendance_table' ? attendanceForm(d, lc) : minutesForm(d, lc)}
+    <button class="primary" type="submit">${r.confirmed ? 'फिर से सेव करें / Save again' : '✔ सही है, सेव करें / Correct — save'}</button>
+  </form>`;
+}
+
+function photoStatus(p, recs) {
+  const stale = p.status === 'processing' && Date.now() - Date.parse(p.started_at || 0) > STALE_MS;
+  const retry = `<button type="button" onclick="retry('${p.id}')">फिर से / Retry</button>`;
+  if (p.status === 'queued') return '⏳ कतार में / Waiting';
+  if (p.status === 'processing') return stale ? `<span class="error">बहुत देर हो गई / Taking too long</span><br>${retry}` : '⏳ पढ़ रहे हैं / Reading…';
+  if (p.status === 'error') return `<span class="error">❌ नहीं पढ़ पाए / Could not read: ${esc(p.error)}</span><br>${retry}`;
+  if (!recs.length) {
+    const seen = (p.pages || []).map(x => x.type).join(', ');
+    return `<span class="error">इस फोटो में बैठक का पेज नहीं मिला / No meeting page found in this photo${seen ? ' (' + esc(seen) + ')' : ''}</span><br>${retry}`;
+  }
+  return '✅ पढ़ लिया / Read';
+}
+
+// ─── Load + render ───
+async function load(savedId) {
+  const [s, ph, rec] = await Promise.all([
+    sb.from('submissions').select('*').eq('id', sid).maybeSingle(),
+    sb.from('photos').select('*').eq('submission_id', sid).order('page_no'),
+    sb.from('records').select('*').eq('submission_id', sid).order('created_at'),
+  ]);
+  const main = document.getElementById('main');
+  if (!s.data) { main.innerHTML = '<p class="error">बैठक नहीं मिली / Meeting not found.</p>'; return; }
+  photos = ph.data || [];
+  records = rec.data || [];
+  lastStatus = JSON.stringify(photos.map(p => [p.id, p.status]));
+
+  const { data: urls } = photos.length
+    ? await sb.storage.from(PHOTO_BUCKET).createSignedUrls(photos.map(p => p.storage_path), 3600)
+    : { data: [] };
+  const urlFor = {};
+  (urls || []).forEach((u, i) => { urlFor[photos[i].id] = u.signedUrl; });
+
+  const sub = s.data;
+  const pending = photos.some(p => p.status === 'queued' || p.status === 'processing');
+  main.innerHTML = `
+    <h1>${esc(sub.shg_name)}</h1>
+    <p class="meta">${sub.vo_name ? 'VO: ' + esc(sub.vo_name) + ' · ' : ''}CM: ${esc(sub.cm_name)} ·
+      बैठक / Meeting: ${fmtDate(sub.meeting_date)}${sub.meeting_number ? ' · #' + esc(sub.meeting_number) : ''}</p>
+    ${pending ? `<p class="banner">⏳ फोटो पढ़ी जा रही हैं… यह पेज अपने आप अपडेट होगा।<br>
+      Reading photos… this page updates by itself (about 1 minute per photo).</p>` : ''}
+    <p class="legend"><span class="unsure-sample">पीला</span> = पक्का नहीं, जाँचें / yellow = unsure, please check ·
+      <span class="mismatch-sample">लाल</span> = जोड़ नहीं मिलता / red = totals don't add up</p>
+    ${photos.map((p, i) => {
+      const recs = records.filter(r => r.photo_id === p.id);
+      return `<section class="card photo-card">
+        <div class="photo-head">
+          <a href="${urlFor[p.id] || '#'}" target="_blank"><img class="thumb" src="${urlFor[p.id] || ''}" alt="photo ${i + 1}"></a>
+          <div><strong>फोटो / Photo ${i + 1}</strong><br>${photoStatus(p, recs)}</div>
+        </div>
+        ${recs.map(r => recordForm(r, savedId)).join('')}
+      </section>`;
+    }).join('')}
+    <p><a class="button" href="index.html">+ नई बैठक / New meeting</a></p>`;
+
+  document.querySelectorAll('form.record').forEach(f => {
+    f.addEventListener('input', () => { dirty = true; });
+    f.addEventListener('submit', saveRecord);
+  });
+  dirty = false;
+  if (savedId) document.getElementById('rec-' + savedId)?.scrollIntoView();
+}
+
+// ─── Saving corrections ───
+const numVal = v => {
+  v = (v || '').trim().replace(/,/g, '');
+  if (v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : v;   // keep what was typed; arithmetic check skips it
+};
+const textVal = v => ((v || '').trim() || null);
+
+function applyEdits(type, old, form) {
+  const g = name => form.elements[name] ? form.elements[name].value : '';
+  const checked = name => form.elements[name] && form.elements[name].checked;
+  const data = JSON.parse(JSON.stringify(old));
+  data.meeting_date = textVal(g('meeting_date'));
+  data.meeting_number = numVal(g('meeting_number'));
+  if (type === 'meeting_attendance_table') {
+    data.members = [];
+    for (let i = 0; i < Number(g('n_members')); i++) {
+      const p = `members[${i}].`;
+      const name = textVal(g(p + 'name'));
+      if (!name || checked(p + 'delete')) continue;
+      data.members.push({
+        serial_number: numVal(g(p + 'serial_number')), name,
+        attendance: textVal(g(p + 'attendance')),
+        previous_savings: numVal(g(p + 'previous_savings')),
+        today_savings: numVal(g(p + 'today_savings')),
+        total_savings: numVal(g(p + 'total_savings')),
+      });
+    }
+  } else {
+    data.members_present = numVal(g('members_present'));
+    data.members_absent = numVal(g('members_absent'));
+    data.financial_summary = data.financial_summary || {};
+    for (const k of ['opening_savings', 'today_collection', 'closing_balance']) {
+      data.financial_summary[k] = numVal(g('financial_summary.' + k));
+    }
+    data.agenda_items = g('agenda_items').split('\n').map(s => s.trim()).filter(Boolean);
+    data.raw_notes = textVal(g('raw_notes'));
+    data.loan_transactions = [];
+    for (let i = 0; i < Number(g('n_loans')); i++) {
+      const p = `loan_transactions[${i}].`;
+      const name = textVal(g(p + 'member_name'));
+      if (!name || checked(p + 'delete')) continue;
+      data.loan_transactions.push({
+        member_name: name, amount: numVal(g(p + 'amount')),
+        lender: textVal(g(p + 'lender')), notes: textVal(g(p + 'notes')),
+      });
+    }
+  }
+  return data;
+}
+
+async function saveRecord(ev) {
+  ev.preventDefault();
+  const form = ev.target;
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  const r = records.find(x => x.id === form.dataset.id);
+  const data = applyEdits(r.type, r.data, form);
+  const { data: { session } } = await sb.auth.getSession();
+  const { error } = await sb.from('records').update({
+    data, flags: computeFlags(r.type, data), confirmed: true,
+    edited: r.edited || !sameJson(data, r.data),
+    updated_at: new Date().toISOString(), updated_by: session.user.id,
+  }).eq('id', r.id);
+  if (error) {
+    alert('सेव नहीं हुआ / Could not save: ' + error.message + '\nसिग्नल आने पर फिर से दबाएँ / Try again when you have signal.');
+    btn.disabled = false;
+    return;
+  }
+  await load(r.id);
+}
+
+async function retry(photoId) {
+  const p = photos.find(x => x.id === photoId);
+  if (p) { p.status = 'processing'; p.started_at = new Date().toISOString(); }
+  await startProcessing(photoId);
+  await load();
+  poll();
+}
+
+// ─── Auto-refresh while photos are being read (never while the CM is typing) ───
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  const until = Date.now() + 15 * 60 * 1000;   // stop auto-refresh after 15 minutes
+  while (Date.now() < until) {
+    await new Promise(r => setTimeout(r, 4000));
+    const { data } = await sb.from('photos').select('id, status').eq('submission_id', sid).order('page_no');
+    if (!data) continue;
+    const s = JSON.stringify(data.map(p => [p.id, p.status]));
+    const stillPending = data.some(p => p.status === 'queued' || p.status === 'processing');
+    if (s !== lastStatus && !dirty) await load();
+    if (!stillPending) break;
+  }
+  polling = false;
+  if (!dirty) await load();   // show 'taking too long' + Retry if something got stuck
+}
+
+(async function () {
+  await requireLogin();
+  if (!sid) { location.href = 'index.html'; return; }
+  await load();
+  if (photos.some(p => p.status === 'queued' || p.status === 'processing')) poll();
+})();
+</script>
+</body>
+</html>

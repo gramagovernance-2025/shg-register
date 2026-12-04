@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>लॉग इन — SHG रजिस्टर</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="partners large"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
+  <header><span class="brand">SHG रजिस्टर</span></header>
+  <main>
+    <h1>लॉग इन / Log in</h1>
+    <form id="login-form" class="card">
+      <label id="email-label" hidden>ईमेल / Email
+        <input id="email" type="email" autocomplete="username">
+      </label>
+      <label>पासवर्ड / Password
+        <input id="password" type="password" autocomplete="current-password" required autofocus>
+      </label>
+      <p id="error" class="error"></p>
+      <button id="btn" class="primary" type="submit">आगे बढ़ें / Continue</button>
+      <p class="small-link"><a href="#" id="staff-toggle">टीम लॉग इन / Team login</a></p>
+    </form>
+  </main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+  const emailLabel = document.getElementById('email-label');
+  const errorEl = document.getElementById('error');
+  if (qs('error') === 'noprofile') errorEl.textContent = 'यह खाता अभी तैयार नहीं है / This account is not set up yet — contact the team.';
+
+  document.getElementById('staff-toggle').onclick = (e) => {
+    e.preventDefault();
+    emailLabel.hidden = !emailLabel.hidden;
+    document.getElementById('email').required = !emailLabel.hidden;
+  };
+
+  // Already logged in? Go straight in.
+  sb.auth.getSession().then(({ data: { session } }) => {
+    if (session && qs('error') !== 'noprofile') location.href = qs('next') || 'index.html';
+  });
+
+  document.getElementById('login-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('btn');
+    btn.disabled = true;
+    errorEl.textContent = '';
+    const email = emailLabel.hidden ? CM_LOGIN_EMAIL : document.getElementById('email').value.trim();
+    const { error } = await sb.auth.signInWithPassword({ email, password: document.getElementById('password').value });
+    btn.disabled = false;
+    if (error) {
+      errorEl.textContent = /invalid/i.test(error.message)
+        ? 'गलत पासवर्ड / Wrong password'
+        : 'लॉग इन नहीं हो पाया / Could not log in: ' + error.message;
+      return;
+    }
+    const next = qs('next');
+    location.href = next && !next.includes('//') && !next.includes(':') ? next : 'index.html';
+  };
+</script>
+</body>
+</html>

@@ -1,0 +1,176 @@
+// Reads one uploaded SHG register photo with Claude and saves the extracted
+// meeting records (attendance table and/or meeting minutes incl. loans).
+//
+// Called by the website right after a photo is uploaded (and by "Retry").
+// It answers immediately (202) and keeps working in the background, so the
+// CM can close their phone and the reading still finishes.
+//
+// Secrets needed (Supabase → Edge Functions → Secrets): ANTHROPIC_API_KEY.
+// Optional: CLAUDE_MODEL (default claude-opus-5-5).
+// Deploy with --no-verify-jwt: the caller's login is checked below instead.
+import Anthropic from "npm:@anthropic-ai/sdk@1.17.0";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
+import {
+  ATTENDANCE_PROMPT, ATTENDANCE_SCHEMA, CLASSIFY_PROMPT, CLASSIFY_SCHEMA,
+  computeFlags, MINUTES_PROMPT, MINUTES_SCHEMA,
+} from "./prompts.ts";
+
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const MODEL = Deno.env.get("CLAUDE_MODEL") ?? "claude-opus-5-5";
+const BUCKET = "register-photos";
+const STALE_MS = 5 * 60 * 1000; // a "processing" photo older than this may be retried
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+const EXTRACT: Record<string, { prompt: string; schema: Record<string, unknown> }> = {
+  meeting_attendance_table: { prompt: ATTENDANCE_PROMPT, schema: ATTENDANCE_SCHEMA },
+  meeting_minutes: { prompt: MINUTES_PROMPT, schema: MINUTES_SCHEMA },
+};
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+type Usage = { input: number; output: number };
+
+async function askClaude(
+  client: Anthropic, image: { data: string; mediaType: string },
+  prompt: string, schema: Record<string, unknown>, usage: Usage,
+): Promise<Record<string, unknown>> {
+  const response = await client.beta.messages.create({
+    model: MODEL,
+    max_tokens: 16000,
+    // If the model declines for policy reasons, the API retries on a
+    // server-chosen fallback model within the same call.
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { format: { type: "json_schema", schema } },
+    messages: [{
+      role: "user",
+      content: [
+        // deno-lint-ignore no-explicit-any
+        { type: "image", source: { type: "base64", media_type: image.mediaType as any, data: image.data } },
+        { type: "text", text: prompt },
+      ],
+    }],
+  });
+  usage.input += response.usage.input_tokens ?? 0;
+  usage.output += response.usage.output_tokens ?? 0;
+  if (response.stop_reason === "refusal") throw new Error("The model declined to read this image");
+  if (response.stop_reason === "max_tokens") throw new Error("Output was cut off (page too long)");
+  const text = response.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+  return JSON.parse(text);
+}
+
+function friendlyError(err: unknown): string {
+  if (err instanceof Anthropic.RateLimitError) return "Too many photos at once — please tap Retry in a minute";
+  if (err instanceof Anthropic.AuthenticationError) return "API key problem — contact the team";
+  if (err instanceof Anthropic.APIConnectionError) return "Could not reach the reading service — please tap Retry";
+  if (err instanceof Anthropic.APIError && err.status === 400 && /credit/i.test(err.message)) {
+    return "API credits used up — contact the team";
+  }
+  return (err instanceof Error ? err.message : String(err)).slice(0, 300);
+}
+
+// deno-lint-ignore no-explicit-any
+async function processPhoto(admin: any, photo: any) {
+  const usage: Usage = { input: 0, output: 0 };
+  try {
+    const { data: blob, error: dlErr } = await admin.storage.from(BUCKET).download(photo.storage_path);
+    if (dlErr || !blob) throw new Error("Could not open the photo in storage");
+    const image = {
+      data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())),
+      mediaType: blob.type && blob.type.startsWith("image/") ? blob.type : "image/jpeg",
+    };
+
+    const client = new Anthropic({ maxRetries: 4 });  // reads ANTHROPIC_API_KEY
+
+    // 1. What is on this photo? (a two-page spread may hold minutes + attendance)
+    const seen = await askClaude(client, image, CLASSIFY_PROMPT, CLASSIFY_SCHEMA, usage);
+    // deno-lint-ignore no-explicit-any
+    const pages = (seen.pages as any[]) ?? [];
+    const types = [...new Set(pages.map((p) => p.type))].filter((t) => t in EXTRACT);
+
+    // 2. Extract each meeting-record type, in parallel to save time.
+    const extracted = await Promise.all(
+      types.map((t) => askClaude(client, image, EXTRACT[t].prompt, EXTRACT[t].schema, usage)
+        .then((data) => ({ type: t, data }))),
+    );
+
+    if (extracted.length) {
+      const { error } = await admin.from("records").insert(extracted.map((r) => ({
+        photo_id: photo.id,
+        submission_id: photo.submission_id,
+        type: r.type,
+        original: r.data,
+        data: r.data,
+        flags: computeFlags(r.type, r.data),
+      })));
+      if (error) throw new Error("Could not save results: " + error.message);
+    }
+    await admin.from("photos").update({
+      status: "done", error: null, pages, model: MODEL,
+      input_tokens: usage.input, output_tokens: usage.output,
+      processed_at: new Date().toISOString(),
+    }).eq("id", photo.id);
+  } catch (err) {
+    console.error(err);
+    await admin.from("photos").update({
+      status: "error", error: friendlyError(err), model: MODEL,
+      input_tokens: usage.input, output_tokens: usage.output,
+      processed_at: new Date().toISOString(),
+    }).eq("id", photo.id);
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  try {
+    // Only logged-in CMs / team members may spend API credits.
+    const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
+    });
+    const { data: { user } } = await userClient.auth.getUser();
+    if (!user) return json({ error: "Not logged in" }, 401);
+
+    const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+    const { data: profile } = await admin.from("profiles").select("role").eq("id", user.id).single();
+    if (!profile) return json({ error: "Not authorized" }, 403);
+
+    const { photoId } = await req.json();
+    if (!photoId) return json({ error: "photoId is required" }, 400);
+
+    const { data: photo } = await admin.from("photos").select("*").eq("id", photoId).single();
+    if (!photo) return json({ error: "Photo not found" }, 404);
+
+    const startedAt = photo.started_at ? Date.parse(photo.started_at) : 0;
+    if (photo.status === "processing" && Date.now() - startedAt < STALE_MS) {
+      return json({ status: "processing" }, 202);  // already being read
+    }
+
+    // (Re)start: clear any earlier results for this photo.
+    await admin.from("records").delete().eq("photo_id", photo.id);
+    await admin.from("photos").update({
+      status: "processing", error: null, started_at: new Date().toISOString(), processed_at: null,
+    }).eq("id", photo.id);
+
+    EdgeRuntime.waitUntil(processPhoto(admin, photo));
+    return json({ status: "processing" }, 202);
+  } catch (err) {
+    console.error(err);
+    return json({ error: err instanceof Error ? err.message : "Unexpected error" }, 500);
+  }
+});

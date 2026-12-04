@@ -1,0 +1,111 @@
+// Shared helpers for all pages.
+
+function esc(v) {
+  if (v === null || v === undefined) return '';
+  return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function qs(name) { return new URLSearchParams(location.search).get(name); }
+
+// Send to the login page unless logged in with a set-up account. Returns {user, role}.
+async function requireLogin() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    location.href = 'login.html?next=' + encodeURIComponent(location.pathname.split('/').pop() + location.search);
+    return new Promise(() => {});  // stop the page while redirecting
+  }
+  const { data: profile } = await sb.from('profiles').select('role, name').eq('id', session.user.id).maybeSingle();
+  if (!profile) {
+    await sb.auth.signOut();
+    location.href = 'login.html?error=noprofile';
+    return new Promise(() => {});
+  }
+  const nav = document.getElementById('nav');
+  if (nav) nav.hidden = false;
+  return { user: session.user, role: profile.role };
+}
+
+async function logout() {
+  await sb.auth.signOut();
+  location.href = 'login.html';
+}
+
+function fmtDate(d) {
+  if (!d) return '—';
+  const [y, m, day] = String(d).slice(0, 10).split('-');
+  return day ? `${day}/${m}/${y}` : d;
+}
+
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+// ─── Arithmetic checks (same rules as the Edge Function) ───
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+
+function computeFlags(type, data) {
+  const flags = [];
+  if (type === 'meeting_attendance_table') {
+    for (const m of data.members || []) {
+      const p = m.previous_savings, t = m.today_savings, tot = m.total_savings;
+      if (isNum(p) && isNum(t) && isNum(tot) && p + t !== tot) {
+        flags.push(`${m.name || 'unknown'}: ${p}+${t}=${p + t} ≠ total ${tot}`);
+      }
+    }
+  } else if (type === 'meeting_minutes') {
+    const f = data.financial_summary || {};
+    const o = f.opening_savings, t = f.today_collection, c = f.closing_balance;
+    if (isNum(o) && isNum(t) && isNum(c) && o + t !== c) flags.push(`financial: ${o}+${t}=${o + t} ≠ closing ${c}`);
+  }
+  return flags;
+}
+
+// Order-insensitive comparison of two JSON values.
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+  const ka = Object.keys(a).filter(k => a[k] !== undefined), kb = Object.keys(b).filter(k => b[k] !== undefined);
+  return ka.length === kb.length && ka.every(k => sameJson(a[k], b[k]));
+}
+
+// ─── Photo shrinking (faster uploads on weak signal) ───
+async function shrinkPhoto(file, maxEdge = 2576, quality = 0.85) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', quality));
+    if (blob) return blob;
+  } catch (e) { /* fall through */ }
+  return file;
+}
+
+// ─── Start reading a photo (Edge Function answers immediately) ───
+async function startProcessing(photoId) {
+  const { error } = await sb.functions.invoke('process-photo', { body: { photoId } });
+  if (error) console.error('process-photo', photoId, error);
+  return !error;
+}
+
+// ─── CSV download (with BOM so Excel shows Hindi correctly) ───
+function downloadCsv(name, rows) {
+  if (!rows.length) { alert('No data yet / अभी कोई डेटा नहीं'); return; }
+  const cols = Object.keys(rows[0]);
+  const cell = v => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const csv = '﻿' + [cols.join(','), ...rows.map(r => cols.map(c => cell(r[c])).join(','))].join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const d = new Date();
+  a.download = `${name}_${d.toISOString().slice(0, 16).replace(/[-:T]/g, '')}.csv`;
+  a.click();
+}

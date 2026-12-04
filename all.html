@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>सभी बैठकें — SHG रजिस्टर</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="partners"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
+  <header>
+    <a class="brand" href="index.html">SHG रजिस्टर</a>
+    <nav id="nav" hidden>
+      <a href="index.html">नया / New</a>
+      <a href="all.html">सभी / All</a>
+      <button class="linklike" onclick="logout()">बाहर / Log out</button>
+    </nav>
+  </header>
+  <main>
+    <h1>सभी बैठकें / All submissions</h1>
+    <div id="totals" class="totals"></div>
+    <p class="downloads">
+      CSV डाउनलोड / Download:
+      <button class="button" onclick="exportCsv('attendance')">Attendance</button>
+      <button class="button" onclick="exportCsv('minutes')">Minutes</button>
+      <button class="button" onclick="exportCsv('loans')">Loans</button>
+    </p>
+    <div class="table-wrap">
+      <table class="list-table">
+        <thead>
+          <tr><th>Submitted</th><th>CM</th><th>VO</th><th>SHG</th><th>Meeting</th>
+              <th>Photos</th><th>Pages read</th><th>Confirmed</th><th>Flagged</th><th>Status</th></tr>
+        </thead>
+        <tbody id="rows"><tr><td colspan="10" class="loading">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+// Approximate prices per million tokens (input, output), for the cost estimate only.
+const PRICES = {
+  'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.10, 0.50],
+};
+
+let subs = [], photos = [], records = [];
+
+// Supabase returns at most 1000 rows per request; fetch in pages.
+async function fetchAll(table, columns) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from(table).select(columns).range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+
+function render() {
+  const bySub = id => ({
+    photos: photos.filter(p => p.submission_id === id),
+    recs: records.filter(r => r.submission_id === id),
+  });
+  document.getElementById('rows').innerHTML = subs.length ? subs.map(s => {
+    const { photos: ph, recs } = bySub(s.id);
+    const pending = ph.filter(p => p.status === 'queued' || p.status === 'processing').length;
+    const failed = ph.filter(p => p.status === 'error').length;
+    const flagged = recs.filter(r => r.flags && r.flags.length).length;
+    return `<tr>
+      <td><a href="meeting.html?id=${s.id}">${fmtTime(s.created_at)}</a></td>
+      <td>${esc(s.cm_name)}</td><td>${esc(s.vo_name)}</td><td>${esc(s.shg_name)}</td>
+      <td>${fmtDate(s.meeting_date)}${s.meeting_number ? ' #' + esc(s.meeting_number) : ''}</td>
+      <td>${ph.length}</td><td>${recs.length}</td>
+      <td>${recs.filter(r => r.confirmed).length} / ${recs.length}</td>
+      <td>${flagged ? '⚠ ' + flagged : ''}</td>
+      <td>${pending ? '⏳ ' + pending + ' waiting ' : ''}${failed ? `<span class="error">❌ ${failed} failed</span>` : ''}</td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="10">No submissions yet.</td></tr>';
+
+  // Totals, including API usage and an estimated cost
+  let inTok = 0, outTok = 0, cost = 0;
+  for (const p of photos) {
+    const i = p.input_tokens || 0, o = p.output_tokens || 0;
+    const [pi, po] = PRICES[p.model] || PRICES['claude-opus-5-5'];
+    inTok += i; outTok += o; cost += (i * pi + o * po) / 1e6;
+  }
+  const read = photos.filter(p => p.status === 'done').length;
+  const box = (label, value) => `<div>${label}<strong>${value}</strong></div>`;
+  document.getElementById('totals').innerHTML =
+    box('Meetings', subs.length) + box('Photos', photos.length) + box('Photos read', read) +
+    box('Records confirmed', `${records.filter(r => r.confirmed).length} / ${records.length}`) +
+    box('Tokens (in / out)', `${(inTok / 1000).toFixed(0)}k / ${(outTok / 1000).toFixed(0)}k`) +
+    box('Est. API cost', '$' + cost.toFixed(2) + (read ? ` <small>(~$${(cost / Math.max(photos.filter(p => p.input_tokens).length, 1)).toFixed(3)}/photo)</small>` : ''));
+}
+
+function base(r) {
+  const s = subs.find(x => x.id === r.submission_id) || {};
+  const p = photos.find(x => x.id === r.photo_id) || {};
+  const d = r.data || {};
+  return {
+    submission_id: r.submission_id, submitted_at: s.created_at, cm_name: s.cm_name, vo_name: s.vo_name,
+    shg_name: s.shg_name, form_meeting_date: s.meeting_date, form_meeting_number: s.meeting_number,
+    photo_no: p.page_no, meeting_date: d.meeting_date, meeting_number: d.meeting_number,
+    confirmed_by_cm: r.confirmed ? 'yes' : 'no', edited_by_cm: r.edited ? 'yes' : 'no',
+    arithmetic_flags: (r.flags || []).join('; '),
+    low_confidence_fields: r.confirmed ? '' : (d.low_confidence_fields || []).join(', '),
+  };
+}
+
+function exportCsv(kind) {
+  const out = [];
+  const ordered = [...records].sort((a, b) => {
+    const sa = subs.find(x => x.id === a.submission_id), sb_ = subs.find(x => x.id === b.submission_id);
+    return String(sa && sa.created_at).localeCompare(String(sb_ && sb_.created_at));
+  });
+  for (const r of ordered) {
+    const d = r.data || {};
+    if (kind === 'attendance' && r.type === 'meeting_attendance_table') {
+      for (const m of d.members || []) out.push({ ...base(r), serial_number: m.serial_number, member_name: m.name,
+        attendance: m.attendance, previous_savings: m.previous_savings, today_savings: m.today_savings,
+        total_savings: m.total_savings });
+    } else if (kind === 'minutes' && r.type === 'meeting_minutes') {
+      const f = d.financial_summary || {};
+      out.push({ ...base(r), members_present: d.members_present, members_absent: d.members_absent,
+        opening_savings: f.opening_savings, today_collection: f.today_collection, closing_balance: f.closing_balance,
+        agenda_items: (d.agenda_items || []).join(' | '), notes: d.raw_notes,
+        n_loans: (d.loan_transactions || []).length });
+    } else if (kind === 'loans' && r.type === 'meeting_minutes') {
+      for (const ln of d.loan_transactions || []) out.push({ ...base(r), member_name: ln.member_name,
+        amount: ln.amount, lender: ln.lender, loan_notes: ln.notes });
+    }
+  }
+  downloadCsv(kind, out);
+}
+
+(async function () {
+  await requireLogin();
+  try {
+    [subs, photos, records] = await Promise.all([
+      fetchAll('submissions', '*'),
+      fetchAll('photos', 'id, submission_id, page_no, status, model, input_tokens, output_tokens'),
+      fetchAll('records', 'id, submission_id, photo_id, type, data, flags, confirmed, edited, created_at'),
+    ]);
+    subs.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    render();
+  } catch (err) {
+    document.getElementById('rows').innerHTML = `<tr><td colspan="10" class="error">Could not load: ${esc(err.message)}</td></tr>`;
+  }
+})();
+</script>
+</body>
+</html>

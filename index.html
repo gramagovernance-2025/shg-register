@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>नई बैठक — SHG रजिस्टर</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="partners"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
+  <header>
+    <a class="brand" href="index.html">SHG रजिस्टर</a>
+    <nav id="nav" hidden>
+      <a href="index.html">नया / New</a>
+      <a href="all.html">सभी / All</a>
+      <button class="linklike" onclick="logout()">बाहर / Log out</button>
+    </nav>
+  </header>
+  <main>
+    <h1>नई बैठक / New meeting</h1>
+
+    <form id="submit-form" class="card">
+      <label>आपका नाम (CM) / Your name
+        <input name="cm_name" required>
+      </label>
+      <label>ग्राम संगठन (VO) / VO name
+        <input name="vo_name">
+      </label>
+      <label>समूह का नाम (SHG) / SHG name
+        <input name="shg_name" required>
+      </label>
+      <div class="row2">
+        <label>बैठक की तारीख / Meeting date
+          <input type="date" name="meeting_date">
+        </label>
+        <label>बैठक संख्या / Meeting no.
+          <input name="meeting_number" inputmode="numeric">
+        </label>
+      </div>
+
+      <h2>रजिस्टर की फोटो / Register photos</h2>
+      <p class="hint">पूरा पेज दिखे · पेज सपाट हो · अच्छी रोशनी · फोन स्थिर रखें<br>
+         Whole page in frame · flat · good light · hold steady</p>
+
+      <div class="photo-buttons">
+        <label class="button">📷 फोटो लें / Take photo
+          <input id="camera-input" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <label class="button">🖼️ गैलरी से / From gallery
+          <input id="gallery-input" type="file" accept="image/*" multiple hidden>
+        </label>
+      </div>
+      <div id="previews" class="previews"></div>
+      <p id="photo-count" class="hint">कोई फोटो नहीं / No photos yet</p>
+
+      <label>टिप्पणी (वैकल्पिक) / Notes (optional)
+        <textarea name="notes" rows="2"></textarea>
+      </label>
+
+      <button id="submit-btn" class="primary" type="submit">भेजें / Submit</button>
+      <p id="upload-status" class="hint"></p>
+    </form>
+
+    <div id="recent"></div>
+  </main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+(async function () {
+  await requireLogin();
+
+  const form = document.getElementById('submit-form');
+  const previews = document.getElementById('previews');
+  const count = document.getElementById('photo-count');
+  const status = document.getElementById('upload-status');
+  const btn = document.getElementById('submit-btn');
+  const chosen = [];
+
+  // Remember CM / VO / SHG on this phone.
+  const saved = JSON.parse(localStorage.getItem('last_details') || '{}');
+  for (const k of ['cm_name', 'vo_name', 'shg_name']) if (saved[k]) form.elements[k].value = saved[k];
+
+  function render() {
+    previews.innerHTML = '';
+    chosen.forEach((file, i) => {
+      const div = document.createElement('div');
+      div.className = 'preview';
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(file);
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '✕';
+      x.onclick = () => { chosen.splice(i, 1); render(); };
+      if (submissionId) x.hidden = true;   // already uploading: keep the list fixed
+      div.append(img, x);
+      previews.append(div);
+    });
+    count.textContent = chosen.length
+      ? chosen.length + ' फोटो / photos — और जोड़ सकते हैं / you can add more'
+      : 'कोई फोटो नहीं / No photos yet';
+  }
+  for (const id of ['camera-input', 'gallery-input']) {
+    const input = document.getElementById(id);
+    input.addEventListener('change', () => { for (const f of input.files) chosen.push(f); input.value = ''; render(); });
+  }
+
+  // Kept across attempts so a failed upload can be resumed without duplicates.
+  let submissionId = null;
+  const uploaded = [];   // photo ids, by position in `chosen` at submit time
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!chosen.length) { alert('कृपया फोटो जोड़ें / Please add a photo'); return; }
+    btn.disabled = true;
+    const f = Object.fromEntries(new FormData(form).entries());
+    localStorage.setItem('last_details', JSON.stringify({ cm_name: f.cm_name, vo_name: f.vo_name, shg_name: f.shg_name }));
+
+    try {
+      if (!submissionId) {
+        status.textContent = 'सहेज रहे हैं… / Saving…';
+        const { data, error } = await sb.from('submissions').insert({
+          cm_name: f.cm_name.trim(), vo_name: f.vo_name.trim() || null, shg_name: f.shg_name.trim(),
+          meeting_date: f.meeting_date || null, meeting_number: f.meeting_number.trim() || null,
+          notes: f.notes.trim() || null,
+        }).select('id').single();
+        if (error) throw error;
+        submissionId = data.id;
+      }
+      for (let i = 0; i < chosen.length; i++) {
+        if (uploaded[i]) continue;
+        status.textContent = `फोटो भेज रहे हैं / Uploading photo ${i + 1} of ${chosen.length}…`;
+        const blob = await shrinkPhoto(chosen[i]);
+        const path = `${submissionId}/${String(i + 1).padStart(2, '0')}_${Date.now()}.jpg`;
+        const up = await sb.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: 'image/jpeg' });
+        if (up.error) throw up.error;
+        const { data, error } = await sb.from('photos')
+          .insert({ submission_id: submissionId, page_no: i + 1, storage_path: path }).select('id').single();
+        if (error) throw error;
+        uploaded[i] = data.id;
+        await startProcessing(data.id);   // the server answers at once and keeps reading in the background
+      }
+      location.href = 'meeting.html?id=' + submissionId;
+    } catch (err) {
+      console.error(err);
+      status.textContent = 'भेजने में दिक्कत / Upload problem. सिग्नल आने पर फिर से "भेजें" दबाएँ — फोटो इसी पेज पर सुरक्षित हैं। ' +
+        '/ Press Submit again when you have signal — your photos are kept on this page.';
+      btn.disabled = false;
+    }
+  });
+
+  // Recent submissions
+  const { data: recent } = await sb.from('submissions')
+    .select('id, shg_name, meeting_date, created_at, photos(count)')
+    .order('created_at', { ascending: false }).limit(5);
+  if (recent && recent.length) {
+    document.getElementById('recent').innerHTML = '<h2>हाल ही में / Recent</h2><ul class="list">' +
+      recent.map(s => `<li><a href="meeting.html?id=${s.id}">${esc(s.shg_name)} · ${fmtDate(s.meeting_date)} · ${(s.photos && s.photos[0] ? s.photos[0].count : 0)} फोटो</a></li>`).join('') +
+      '</ul>';
+  }
+})();
+</script>
+</body>
+</html>
