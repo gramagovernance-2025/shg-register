@@ -1,5 +1,7 @@
 # SHG Register App — Supabase version
 
+**Live site: https://gramagovernance.com/shg-register/** (code: github.com/gramagovernance-2025/shg-register)
+
 Same app as `1_App_Prototype` (Python), rebuilt the way SACCI is built:
 **website on GitHub Pages + Supabase** (login, database, photo storage, and a
 function that reads photos with Claude). No server to rent.
@@ -42,9 +44,8 @@ supabase functions deploy process-photo --project-ref vytqfopsgczcndznyddy --no-
 ```
 `--no-verify-jwt` is intended: the function checks the caller's login itself (same as SACCI).
 
-**5. Website** — put this folder (everything except `supabase/` is needed) in a GitHub repository and turn on
-GitHub Pages (Settings → Pages → Deploy from branch → main / root). The site address is then
-`https://<org>.github.io/<repo>/login.html`.
+**5. Website** — this folder is the GitHub repository `gramagovernance-2025/shg-register` (public), published with
+GitHub Pages (main branch, root). Every `git push` updates the live site within a minute or two.
 
 To try it on the laptop before GitHub: in this folder run `python3 -m http.server 8090` and open
 http://localhost:8090/login.html (it talks to the real Supabase project).
