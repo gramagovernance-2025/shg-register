@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>सभी बैठकें — SHG रजिस्टर</title>
+  <title>सभी बैठकें — समूह रजिस्टर</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div class="partners"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
   <header>
-    <a class="brand" href="index.html">SHG रजिस्टर</a>
+    <a class="brand" href="index.html">समूह रजिस्टर</a>
     <nav id="nav" hidden>
       <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
       <a href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
@@ -22,6 +22,11 @@
     <div id="totals" class="totals"></div>
     <p class="downloads">
       <span class="l-hi">CSV डाउनलोड:</span><span class="l-en">Download CSV:</span>
+      <select id="csv-lang" title="Language of names and text in the file">
+        <option value="both">हिंदी + English</option>
+        <option value="hi">हिंदी</option>
+        <option value="en">English</option>
+      </select>
       <button class="button" onclick="exportCsv('attendance')"><span class="l-hi">उपस्थिति</span><span class="l-en">Attendance</span></button>
       <button class="button" onclick="exportCsv('minutes')"><span class="l-hi">कार्यवाही</span><span class="l-en">Minutes</span></button>
       <button class="button" onclick="exportCsv('loans')"><span class="l-hi">ऋण</span><span class="l-en">Loans</span></button>
@@ -151,6 +156,15 @@ function base(r) {
   };
 }
 
+// Text that exists in Hindi and English: one or both columns, by the chosen language.
+function txt(col, en, hi) {
+  const lang = document.getElementById('csv-lang').value;
+  if (lang === 'en') return { [col]: en ?? hi };
+  if (lang === 'hi') return { [col]: hi ?? en };
+  return { [col]: en, [col + '_hi']: hi };
+}
+const joined = a => (a && a.length ? a.join(' | ') : null);
+
 function exportCsv(kind) {
   const out = [];
   const ordered = [...records].sort((a, b) => {
@@ -160,20 +174,21 @@ function exportCsv(kind) {
   for (const r of ordered) {
     const d = r.data || {};
     if (kind === 'attendance' && r.type === 'meeting_attendance_table') {
-      for (const m of d.members || []) out.push({ ...base(r), serial_number: m.serial_number, member_name: m.name, member_name_hi: m.name_hi,
+      for (const m of d.members || []) out.push({ ...base(r), serial_number: m.serial_number,
+        ...txt('member_name', m.name, m.name_hi),
         attendance: m.attendance, previous_savings: m.previous_savings, today_savings: m.today_savings,
         total_savings: m.total_savings });
     } else if (kind === 'minutes' && r.type === 'meeting_minutes') {
       const f = d.financial_summary || {};
       out.push({ ...base(r), members_present: d.members_present, members_absent: d.members_absent,
         opening_savings: f.opening_savings, today_collection: f.today_collection, closing_balance: f.closing_balance,
-        agenda_items: (d.agenda_items || []).join(' | '), agenda_items_hi: (d.agenda_items_hi || []).join(' | '),
-        notes: d.raw_notes, notes_hi: d.raw_notes_hi,
+        ...txt('agenda_items', joined(d.agenda_items), joined(d.agenda_items_hi)),
+        ...txt('notes', d.raw_notes, d.raw_notes_hi),
         n_loans: (d.loan_transactions || []).length });
     } else if (kind === 'loans' && r.type === 'meeting_minutes') {
-      for (const ln of d.loan_transactions || []) out.push({ ...base(r), member_name: ln.member_name,
-        member_name_hi: ln.member_name_hi, amount: ln.amount, lender: ln.lender,
-        loan_notes: ln.notes, loan_notes_hi: ln.notes_hi });
+      for (const ln of d.loan_transactions || []) out.push({ ...base(r),
+        ...txt('member_name', ln.member_name, ln.member_name_hi),
+        amount: ln.amount, lender: ln.lender, ...txt('loan_notes', ln.notes, ln.notes_hi) });
     }
   }
   downloadCsv(kind, out);
@@ -184,9 +199,13 @@ function exportCsv(kind) {
   try {
     [subs, photos, records] = await Promise.all([
       fetchAll('submissions', '*'),
-      fetchAll('photos', 'id, submission_id, page_no, status, model, input_tokens, output_tokens'),
+      fetchAll('photos', 'id, submission_id, page_no, status, model, input_tokens, output_tokens, removed_at'),
       fetchAll('records', 'id, submission_id, photo_id, type, data, flags, confirmed, edited, created_at'),
     ]);
+    // Removed photos (and their tables) are left out everywhere.
+    photos = photos.filter(p => !p.removed_at);
+    const live = new Set(photos.map(p => p.id));
+    records = records.filter(r => live.has(r.photo_id));
     subs.sort((a, b) => b.created_at.localeCompare(a.created_at));
     render();
   } catch (err) {

@@ -137,6 +137,36 @@ async function startProcessing(photoId) {
   return !error;
 }
 
+// ─── Meetings entered on this phone (for "add to an earlier meeting") ───
+function myMeetings() {
+  try { return JSON.parse(localStorage.getItem('my_meetings') || '[]'); } catch (e) { return []; }
+}
+function rememberMeeting(id) {
+  const ids = [id, ...myMeetings().filter(x => x !== id)].slice(0, 300);
+  localStorage.setItem('my_meetings', JSON.stringify(ids));
+}
+
+// ─── Arithmetic warnings in both languages, for display: [[hindi, english], ...] ───
+function flagTexts(type, data) {
+  const out = [];
+  if (type === 'meeting_attendance_table') {
+    for (const m of data.members || []) {
+      const p = m.previous_savings, t = m.today_savings, tot = m.total_savings;
+      if (isNum(p) && isNum(t) && isNum(tot) && p + t !== tot) {
+        out.push([`${m.name_hi || m.name || '?'}: ${p} + ${t} = ${p + t}, पर कुल ${tot} लिखा है`,
+                  `${m.name || m.name_hi || '?'}: ${p} + ${t} = ${p + t}, but total says ${tot}`]);
+      }
+    }
+  } else if (type === 'meeting_minutes') {
+    const f = data.financial_summary || {};
+    const o = f.opening_savings, t = f.today_collection, c = f.closing_balance;
+    if (isNum(o) && isNum(t) && isNum(c) && o + t !== c) {
+      out.push([`बचत: ${o} + ${t} = ${o + t}, पर कुल ${c} लिखा है`, `Savings: ${o} + ${t} = ${o + t}, but closing says ${c}`]);
+    }
+  }
+  return out;
+}
+
 // ─── CSV download (with BOM so Excel shows Hindi correctly) ───
 function downloadCsv(name, rows) {
   if (!rows.length) { alert(LT('अभी कोई डेटा नहीं', 'No data yet')); return; }

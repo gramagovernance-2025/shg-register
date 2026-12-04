@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>बैठक — SHG रजिस्टर</title>
+  <title>बैठक — समूह रजिस्टर</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div class="partners"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
   <header>
-    <a class="brand" href="index.html">SHG रजिस्टर</a>
+    <a class="brand" href="index.html">समूह रजिस्टर</a>
     <nav id="nav" hidden>
       <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
       <a href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
@@ -25,7 +25,7 @@
 <script>
 const STALE_MS = 5 * 60 * 1000;
 const sid = qs('id');
-let photos = [], records = [], dirty = false, lastStatus = '';
+let photos = [], records = [], sub = null, dirty = false, lastStatus = '';
 
 // ─── Form fields ───
 function field(name, value, lowConf, cls = '', unsureAs = name) {
@@ -115,7 +115,7 @@ function recordForm(r, savedId) {
   return `<form class="record" id="rec-${r.id}" data-id="${r.id}">
     <h2>${title}${r.confirmed ? ` <span class="tag ok">✔ ${T('पुष्टि हुई', 'Confirmed')}</span>` : ''}</h2>
     ${savedId === r.id ? `<p class="saved">${T('सेव हो गया', 'Saved')}</p>` : ''}
-    ${r.flags.length ? `<ul class="flags">${r.flags.map(f => `<li>⚠ ${esc(f)}</li>`).join('')}</ul>` : ''}
+    ${(() => { const fl = flagTexts(r.type, d); return fl.length ? `<ul class="flags">${fl.map(([hi, en]) => `<li>⚠ ${T(esc(hi), esc(en))}</li>`).join('')}</ul>` : ''; })()}
     <div class="row2">
       <label>${T('तारीख', 'Date')} ${field('meeting_date', d.meeting_date, lc)}</label>
       <label>${T('बैठक संख्या', 'Meeting no.')} ${field('meeting_number', d.meeting_number, lc, 'num')}</label>
@@ -123,6 +123,37 @@ function recordForm(r, savedId) {
     ${r.type === 'meeting_attendance_table' ? attendanceForm(d, lc) : minutesForm(d, lc)}
     <button class="primary" type="submit">${r.confirmed ? T('फिर से सेव करें', 'Save again') : '✔ ' + T('सही है, सेव करें', 'Correct — save')}</button>
   </form>`;
+}
+
+// Server messages (stored in English) shown in Hindi
+const ERRORS_HI = {
+  'Too many photos at once': 'एक साथ बहुत सारी फोटो — एक मिनट बाद "फिर से" दबाएँ',
+  'API key problem': 'सिस्टम में दिक्कत — टीम से संपर्क करें',
+  'Could not reach the reading service': 'पढ़ने वाली सेवा से जुड़ नहीं पाए — "फिर से" दबाएँ',
+  'API credits used up': 'क्रेडिट खत्म — टीम से संपर्क करें',
+  'Output was cut off': 'पेज बहुत लंबा है — टीम से संपर्क करें',
+  'Could not open the photo': 'फोटो खुल नहीं पाई — दोबारा फोटो भेजें',
+  'Could not save results': 'नतीजे सेव नहीं हुए — "फिर से" दबाएँ',
+  'The model declined': 'यह फोटो नहीं पढ़ी जा सकी — दोबारा फोटो लें',
+};
+
+// Two photos that gave the same kind of table with the same date, number and
+// rows are probably the same page photographed twice.
+function duplicatePhotos() {
+  const sig = r => {
+    const d = r.data || {};
+    const body = r.type === 'meeting_attendance_table'
+      ? (d.members || []).map(m => [m.serial_number, m.total_savings])
+      : [d.financial_summary, d.members_present];
+    return JSON.stringify([r.type, d.meeting_date, d.meeting_number, body]);
+  };
+  const seen = {}, dups = {};
+  for (const r of records) {
+    const k = sig(r);
+    if (seen[k] && seen[k] !== r.photo_id) { dups[r.photo_id] = seen[k]; dups[seen[k]] = dups[seen[k]] || r.photo_id; }
+    else seen[k] = seen[k] || r.photo_id;
+  }
+  return dups;   // photo id -> id of the photo it duplicates
 }
 
 function photoStatus(p, recs) {
@@ -134,7 +165,10 @@ function photoStatus(p, recs) {
     return '⏳ ' + T('कतार में', 'Waiting') + (stuck ? `<br>${retry}` : '');
   }
   if (p.status === 'processing') return stale ? `<span class="error">${T('बहुत देर हो गई', 'Taking too long')}</span><br>${retry}` : '⏳ ' + T('पढ़ रहे हैं…', 'Reading…');
-  if (p.status === 'error') return `<span class="error">❌ ${T('नहीं पढ़ पाए', 'Could not read')}: ${esc(p.error)}</span><br>${retry}`;
+  if (p.status === 'error') {
+    const hi = Object.entries(ERRORS_HI).find(([en]) => (p.error || '').startsWith(en));
+    return `<span class="error">❌ ${T('नहीं पढ़ पाए', 'Could not read')}: ${T(esc(hi ? hi[1] : p.error), esc(p.error))}</span><br>${retry}`;
+  }
   if (p.status === 'retake') {
     let info = {};
     try { info = JSON.parse(p.error || '{}'); } catch (e) { /* plain text */ }
@@ -147,7 +181,7 @@ function photoStatus(p, recs) {
   }
   if (!recs.length) {
     const seen = (p.pages || []).map(x => x.type).join(', ');
-    return `<span class="error">${T('इस फोटो में बैठक का पेज नहीं मिला', 'No meeting page found in this photo')}${seen ? ' (' + esc(seen) + ')' : ''}</span><br>${retry}`;
+    return `<span class="error">${T('इस फोटो में बैठक का पेज नहीं मिला', 'No meeting page found in this photo' + (seen ? ' (' + esc(seen) + ')' : ''))}</span><br>${retry}`;
   }
   return '✅ ' + T('पढ़ लिया', 'Read');
 }
@@ -161,8 +195,10 @@ async function load(savedId) {
   ]);
   const main = document.getElementById('main');
   if (!s.data) { main.innerHTML = `<p class="error">${T('बैठक नहीं मिली।', 'Meeting not found.')}</p>`; return; }
-  photos = ph.data || [];
-  records = rec.data || [];
+  photos = (ph.data || []).filter(p => !p.removed_at);
+  const live = new Set(photos.map(p => p.id));
+  records = (rec.data || []).filter(r => live.has(r.photo_id));
+  sub = s.data;
   lastStatus = JSON.stringify(photos.map(p => [p.id, p.status]));
 
   const { data: urls } = photos.length
@@ -171,12 +207,29 @@ async function load(savedId) {
   const urlFor = {};
   (urls || []).forEach((u, i) => { urlFor[photos[i].id] = u.signedUrl; });
 
-  const sub = s.data;
+  const dups = duplicatePhotos();
+  const photoNo = id => photos.findIndex(p => p.id === id) + 1;
   const pending = photos.some(p => p.status === 'queued' || p.status === 'processing');
   main.innerHTML = `
     <h1>${esc(sub.shg_name)}</h1>
     <p class="meta">${sub.vo_name ? 'VO: ' + esc(sub.vo_name) + ' · ' : ''}CM: ${esc(sub.cm_name)} ·
       ${T('बैठक', 'Meeting')}: ${fmtDate(sub.meeting_date)}${sub.meeting_number ? ' · #' + esc(sub.meeting_number) : ''}</p>
+    ${sub.notes ? `<p class="hint">${esc(sub.notes)}</p>` : ''}
+    <div class="meta-actions">
+      <button type="button" class="small-btn" onclick="toggleDetails()">✏️ ${T('विवरण बदलें', 'Edit details')}</button>
+    </div>
+    <form id="details-form" class="card details-form" hidden onsubmit="saveDetails(event)">
+      <label>${T('आपका नाम (CM)', 'Your name (CM)')} <input name="cm_name" required value="${esc(sub.cm_name)}"></label>
+      <label>${T('ग्राम संगठन (VO)', 'VO name')} <input name="vo_name" value="${esc(sub.vo_name)}"></label>
+      <label>${T('समूह का नाम', 'Samooh name')} <input name="shg_name" required value="${esc(sub.shg_name)}"></label>
+      <div class="row2">
+        <label>${T('बैठक की तारीख', 'Meeting date')} <input type="date" name="meeting_date" value="${esc(sub.meeting_date ? String(sub.meeting_date).slice(0, 10) : '')}"></label>
+        <label>${T('बैठक संख्या', 'Meeting no.')} <input name="meeting_number" inputmode="numeric" value="${esc(sub.meeting_number)}"></label>
+      </div>
+      <label>${T('टिप्पणी', 'Notes')} <textarea name="notes" rows="2">${esc(sub.notes)}</textarea></label>
+      <button class="primary" type="submit">${T('विवरण सेव करें', 'Save details')}</button>
+      <button type="button" onclick="toggleDetails()">${T('रद्द करें', 'Cancel')}</button>
+    </form>
     ${pending ? `<p class="banner">⏳ ${T('फोटो पढ़ी जा रही हैं… यह पेज अपने आप अपडेट होगा (हर फोटो में लगभग 1 मिनट)।',
       'Reading photos… this page updates by itself (about 1 minute per photo).')}</p>` : ''}
     <p class="legend">${T('<span class="unsure-sample">पीला</span> = पक्का नहीं, जाँचें',
@@ -189,6 +242,9 @@ async function load(savedId) {
           <a href="${urlFor[p.id] || '#'}" target="_blank"><img class="thumb" src="${urlFor[p.id] || ''}" alt="photo ${i + 1}"></a>
           <div><strong>${T('फोटो', 'Photo')} ${i + 1}</strong><br>${photoStatus(p, recs)}</div>
         </div>
+        ${dups[p.id] ? `<p class="dup-warning">⚠ ${T(`यह फोटो ${photoNo(dups[p.id])} जैसी लग रही है। अगर एक ही पेज दो बार भेजा है, तो एक फोटो हटाएँ।`,
+          `This looks the same as photo ${photoNo(dups[p.id])}. If the same page was sent twice, remove one.`)}</p>` : ''}
+        <div class="meta-actions"><button type="button" class="small-btn remove-btn" onclick="removePhoto('${p.id}', ${i + 1})">🗑 ${T('यह फोटो हटाएँ', 'Remove this photo')}</button></div>
         ${recs.map(r => recordForm(r, savedId)).join('')}
       </section>`;
     }).join('')}
@@ -213,6 +269,47 @@ async function load(savedId) {
   });
   dirty = false;
   if (savedId) document.getElementById('rec-' + savedId)?.scrollIntoView();
+}
+
+// ─── Meeting details ───
+function toggleDetails() {
+  const f = document.getElementById('details-form');
+  f.hidden = !f.hidden;
+  if (!f.hidden) f.scrollIntoView({ block: 'nearest' });
+}
+
+async function saveDetails(ev) {
+  ev.preventDefault();
+  const f = Object.fromEntries(new FormData(ev.target).entries());
+  const btn = ev.target.querySelector('button[type=submit]');
+  btn.disabled = true;
+  const { error } = await sb.from('submissions').update({
+    cm_name: f.cm_name.trim(), vo_name: f.vo_name.trim() || null, shg_name: f.shg_name.trim(),
+    meeting_date: f.meeting_date || null, meeting_number: f.meeting_number.trim() || null,
+    notes: f.notes.trim() || null,
+  }).eq('id', sid);
+  if (error) {
+    alert(LT('सेव नहीं हुआ: ', 'Could not save: ') + error.message);
+    btn.disabled = false;
+    return;
+  }
+  if (dirty && !confirm(LT('तालिकाओं में बिना सेव किए बदलाव हैं। पेज ताज़ा करें? (वे बदलाव हट जाएँगे)',
+    'Tables have unsaved changes. Refresh the page? (those changes will be lost)'))) {
+    sub = { ...sub, ...f };
+    document.getElementById('details-form').hidden = true;
+    return;
+  }
+  await load();
+}
+
+// ─── Remove a photo (hidden with its tables; the team can bring it back) ───
+async function removePhoto(photoId, no) {
+  if (!confirm(LT(`फोटो ${no} और उसकी तालिकाएँ हटाएँ?`, `Remove photo ${no} and its tables?`))) return;
+  const { data: { session } } = await sb.auth.getSession();
+  const { error } = await sb.from('photos')
+    .update({ removed_at: new Date().toISOString(), removed_by: session.user.id }).eq('id', photoId);
+  if (error) { alert(LT('हटा नहीं पाए: ', 'Could not remove: ') + error.message); return; }
+  await load();
 }
 
 // ─── Saving corrections ───
@@ -327,7 +424,8 @@ async function poll() {
   const until = Date.now() + 15 * 60 * 1000;   // stop auto-refresh after 15 minutes
   while (Date.now() < until) {
     await new Promise(r => setTimeout(r, 4000));
-    const { data } = await sb.from('photos').select('id, status').eq('submission_id', sid).order('page_no');
+    const { data: all } = await sb.from('photos').select('id, status, removed_at').eq('submission_id', sid).order('page_no');
+    const data = all && all.filter(p => !p.removed_at);
     if (!data) continue;
     const s = JSON.stringify(data.map(p => [p.id, p.status]));
     const stillPending = data.some(p => p.status === 'queued' || p.status === 'processing');

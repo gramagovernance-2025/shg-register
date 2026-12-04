@@ -42,7 +42,9 @@ create table if not exists photos (
   output_tokens int,
   created_at timestamptz not null default now(),
   started_at timestamptz,
-  processed_at timestamptz
+  processed_at timestamptz,
+  removed_at timestamptz,      -- set when a CM removes the photo (hidden, not deleted)
+  removed_by uuid references auth.users(id)
 );
 
 create table if not exists records (
@@ -88,6 +90,8 @@ drop policy if exists "members read submissions" on submissions;
 create policy "members read submissions" on submissions for select using (is_member());
 drop policy if exists "members insert submissions" on submissions;
 create policy "members insert submissions" on submissions for insert with check (is_member());
+drop policy if exists "members update submissions" on submissions;
+create policy "members update submissions" on submissions for update using (is_member()) with check (is_member());
 drop policy if exists "admins delete submissions" on submissions;
 create policy "admins delete submissions" on submissions for delete using (is_admin());
 
@@ -95,6 +99,8 @@ drop policy if exists "members read photos" on photos;
 create policy "members read photos" on photos for select using (is_member());
 drop policy if exists "members insert photos" on photos;
 create policy "members insert photos" on photos for insert with check (is_member());
+drop policy if exists "members remove photos" on photos;
+create policy "members remove photos" on photos for update using (is_member()) with check (is_member());
 drop policy if exists "admins delete photos" on photos;
 create policy "admins delete photos" on photos for delete using (is_admin());
 
@@ -111,6 +117,9 @@ grant select on profiles to authenticated;
 grant select, insert, delete on submissions to authenticated;
 grant select, insert, delete on photos to authenticated;
 grant select, delete on records to authenticated;
+-- CMs may correct meeting details and remove (hide) photos.
+grant update (cm_name, vo_name, shg_name, meeting_date, meeting_number, notes) on submissions to authenticated;
+grant update (removed_at, removed_by) on photos to authenticated;
 -- CMs may only change the correction columns, never the model's original reading.
 grant update (data, flags, confirmed, edited, updated_at, updated_by) on records to authenticated;
 grant execute on function is_member() to authenticated;

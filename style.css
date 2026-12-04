@@ -104,3 +104,21 @@ body.lang-hi .l-en, body.lang-en .l-hi { display: none !important; }
 .view-tables summary { cursor: pointer; color: #2f5d50; }
 table.view td, table.view th { padding: 4px 6px; font-size: .9em; }
 .view-block { background: #fafbfc; border: 1px solid #e3e6eb; border-radius: 8px; padding: 8px; margin: 8px 0; }
+
+/* New meeting / add to an earlier meeting */
+.mode-choice { display: flex; gap: 8px; margin: 12px 0; }
+.mode-choice .mode { flex: 1; padding: 10px 6px; border: 1px solid #2f5d50; border-radius: 8px; background: #fff; color: #2f5d50; font-weight: 600; }
+.mode-choice .mode.active { background: #2f5d50; color: #fff; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.pick-list { max-height: 320px; overflow-y: auto; margin: 6px 0 10px; }
+.pick-item { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid #e3e6eb; border-radius: 8px; margin: 6px 0; font-weight: normal; }
+.pick-item.picked { border-color: #2f5d50; background: #eef5f2; }
+.pick-item input { width: auto; margin-top: 4px; }
+
+/* Results page: edit details, remove photo, duplicate warning */
+.details-form { margin: 8px 0 12px; }
+.meta-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.small-btn { padding: 4px 10px; font-size: .9em; }
+.remove-btn { color: #a33; border-color: #a33 !important; }
+.dup-warning { background: #fff5d6; border: 1px solid #e8c45a; border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
+#csv-lang { width: auto; display: inline-block; margin: 0 6px; padding: 8px; }

@@ -3,61 +3,78 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>नई बैठक — SHG रजिस्टर</title>
+  <title>नई बैठक — समूह रजिस्टर</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div class="partners"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
   <header>
-    <a class="brand" href="index.html">SHG रजिस्टर</a>
+    <a class="brand" href="index.html">समूह रजिस्टर</a>
     <nav id="nav" hidden>
-      <a href="index.html">नया / New</a>
-      <a href="all.html">सभी / All</a>
-      <button class="linklike" onclick="logout()">बाहर / Log out</button>
+      <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
+      <a href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
+      <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
+      <button class="linklike" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
     </nav>
   </header>
   <main>
-    <h1>नई बैठक / New meeting</h1>
+    <div class="mode-choice">
+      <button type="button" id="mode-new" class="mode active" onclick="setMode('new')">
+        <span class="l-hi">नई बैठक</span><span class="l-en">New meeting</span></button>
+      <button type="button" id="mode-add" class="mode" onclick="setMode('add')">
+        <span class="l-hi">पुरानी बैठक में जोड़ें</span><span class="l-en">Add to an earlier meeting</span></button>
+    </div>
 
     <form id="submit-form" class="card">
-      <label>आपका नाम (CM) / Your name
-        <input name="cm_name" required>
-      </label>
-      <label>ग्राम संगठन (VO) / VO name
-        <input name="vo_name">
-      </label>
-      <label>समूह का नाम (SHG) / SHG name
-        <input name="shg_name" required>
-      </label>
-      <div class="row2">
-        <label>बैठक की तारीख / Meeting date
-          <input type="date" name="meeting_date">
+      <!-- New meeting: details -->
+      <fieldset id="details" class="plain">
+        <label><span class="l-hi">आपका नाम (CM)</span><span class="l-en">Your name (CM)</span>
+          <input name="cm_name" required>
         </label>
-        <label>बैठक संख्या / Meeting no.
-          <input name="meeting_number" inputmode="numeric">
+        <label><span class="l-hi">ग्राम संगठन (VO)</span><span class="l-en">VO name</span>
+          <input name="vo_name">
         </label>
-      </div>
+        <label><span class="l-hi">समूह का नाम</span><span class="l-en">Samooh name</span>
+          <input name="shg_name" required>
+        </label>
+        <div class="row2">
+          <label><span class="l-hi">बैठक की तारीख</span><span class="l-en">Meeting date</span>
+            <input type="date" name="meeting_date">
+          </label>
+          <label><span class="l-hi">बैठक संख्या</span><span class="l-en">Meeting no.</span>
+            <input name="meeting_number" inputmode="numeric">
+          </label>
+        </div>
+      </fieldset>
 
-      <h2>रजिस्टर की फोटो / Register photos</h2>
-      <p class="hint">पूरा पेज दिखे · पेज सपाट हो · अच्छी रोशनी · फोन स्थिर रखें<br>
-         Whole page in frame · flat · good light · hold steady</p>
+      <!-- Earlier meeting: pick one entered on this phone -->
+      <fieldset id="pick" class="plain" hidden>
+        <label><span class="l-hi">बैठक चुनें</span><span class="l-en">Choose the meeting</span>
+          <input id="pick-search" type="search" placeholder="🔍" autocomplete="off">
+        </label>
+        <div id="pick-list" class="pick-list"></div>
+      </fieldset>
+
+      <h2><span class="l-hi">रजिस्टर की फोटो</span><span class="l-en">Register photos</span></h2>
+      <p class="hint"><span class="l-hi">पूरा पेज दिखे · पेज सपाट हो · अच्छी रोशनी · फोन स्थिर रखें</span>
+        <span class="l-en">Whole page in frame · flat · good light · hold steady</span></p>
 
       <div class="photo-buttons">
-        <label class="button">📷 फोटो लें / Take photo
+        <label class="button">📷 <span class="l-hi">फोटो लें</span><span class="l-en">Take photo</span>
           <input id="camera-input" type="file" accept="image/*" capture="environment" hidden>
         </label>
-        <label class="button">🖼️ गैलरी से / From gallery
+        <label class="button">🖼️ <span class="l-hi">गैलरी से</span><span class="l-en">From gallery</span>
           <input id="gallery-input" type="file" accept="image/*" multiple hidden>
         </label>
       </div>
       <div id="previews" class="previews"></div>
-      <p id="photo-count" class="hint">कोई फोटो नहीं / No photos yet</p>
+      <p id="photo-count" class="hint"></p>
 
-      <label>टिप्पणी (वैकल्पिक) / Notes (optional)
+      <label id="notes-label"><span class="l-hi">टिप्पणी (वैकल्पिक)</span><span class="l-en">Notes (optional)</span>
         <textarea name="notes" rows="2"></textarea>
       </label>
 
-      <button id="submit-btn" class="primary" type="submit">भेजें / Submit</button>
+      <button id="submit-btn" class="primary" type="submit"><span class="l-hi">भेजें</span><span class="l-en">Submit</span></button>
       <p id="upload-status" class="hint"></p>
     </form>
 
@@ -68,6 +85,36 @@
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
+let mode = 'new', pickedId = null, mine = [];
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('mode-new').classList.toggle('active', m === 'new');
+  document.getElementById('mode-add').classList.toggle('active', m === 'add');
+  // A disabled fieldset is skipped by the browser's "required" check.
+  document.getElementById('details').hidden = document.getElementById('details').disabled = m !== 'new';
+  document.getElementById('pick').hidden = document.getElementById('pick').disabled = m !== 'add';
+  document.getElementById('notes-label').hidden = m !== 'new';
+  if (m === 'add') renderPick();
+}
+
+const meetingLine = s => `${esc(s.shg_name)} · ${fmtDate(s.meeting_date)}${s.meeting_number ? ' · #' + esc(s.meeting_number) : ''}`;
+const photoCount = s => (s.photos || []).filter(p => !p.removed_at).length;
+
+function renderPick() {
+  const q = document.getElementById('pick-search').value.trim().toLowerCase();
+  const list = mine.filter(s => !q || [s.shg_name, s.cm_name, s.vo_name, s.meeting_number, fmtDate(s.meeting_date)]
+    .some(v => String(v || '').toLowerCase().includes(q)));
+  document.getElementById('pick-list').innerHTML = list.length ? list.map(s => `
+    <label class="pick-item${s.id === pickedId ? ' picked' : ''}">
+      <input type="radio" name="pick" value="${s.id}"${s.id === pickedId ? ' checked' : ''} onchange="pickedId=this.value; renderPick()">
+      <span><strong>${meetingLine(s)}</strong><br>
+        <small>CM: ${esc(s.cm_name)} · ${photoCount(s)} ${T('फोटो', 'photos')} · ${T('भेजा', 'sent')} ${fmtTime(s.created_at)}</small></span>
+    </label>`).join('')
+    : `<p class="hint">${mine.length ? T('कोई बैठक नहीं मिली।', 'No meeting matches.')
+                                     : T('इस फोन से अभी कोई बैठक नहीं भेजी गई।', 'No meetings have been sent from this phone yet.')}</p>`;
+}
+
 (async function () {
   await requireLogin();
 
@@ -77,8 +124,11 @@
   const status = document.getElementById('upload-status');
   const btn = document.getElementById('submit-btn');
   const chosen = [];
+  // Kept across attempts so a failed upload can be resumed without duplicates.
+  let submissionId = null, firstPage = 1;
+  const uploaded = [];   // photo ids, by position in `chosen` at submit time
 
-  // Remember CM / VO / SHG on this phone.
+  // Remember CM / VO / samooh on this phone.
   const saved = JSON.parse(localStorage.getItem('last_details') || '{}');
   for (const k of ['cm_name', 'vo_name', 'shg_name']) if (saved[k]) form.elements[k].value = saved[k];
 
@@ -97,29 +147,29 @@
       div.append(img, x);
       previews.append(div);
     });
-    count.textContent = chosen.length
-      ? chosen.length + ' फोटो / photos — और जोड़ सकते हैं / you can add more'
-      : 'कोई फोटो नहीं / No photos yet';
+    count.innerHTML = chosen.length
+      ? T(`${chosen.length} फोटो — और जोड़ सकते हैं`, `${chosen.length} photo(s) — you can add more`)
+      : T('कोई फोटो नहीं', 'No photos yet');
   }
+  render();
   for (const id of ['camera-input', 'gallery-input']) {
     const input = document.getElementById(id);
     input.addEventListener('change', () => { for (const f of input.files) chosen.push(f); input.value = ''; render(); });
   }
-
-  // Kept across attempts so a failed upload can be resumed without duplicates.
-  let submissionId = null;
-  const uploaded = [];   // photo ids, by position in `chosen` at submit time
+  document.getElementById('pick-search').addEventListener('input', renderPick);
 
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (!chosen.length) { alert('कृपया फोटो जोड़ें / Please add a photo'); return; }
+    if (mode === 'add' && !submissionId && !pickedId) { alert(LT('कृपया बैठक चुनें', 'Please choose the meeting')); return; }
+    if (!chosen.length) { alert(LT('कृपया फोटो जोड़ें', 'Please add a photo')); return; }
     btn.disabled = true;
-    const f = Object.fromEntries(new FormData(form).entries());
-    localStorage.setItem('last_details', JSON.stringify({ cm_name: f.cm_name, vo_name: f.vo_name, shg_name: f.shg_name }));
+    document.getElementById('mode-new').disabled = document.getElementById('mode-add').disabled = true;
 
     try {
-      if (!submissionId) {
-        status.textContent = 'सहेज रहे हैं… / Saving…';
+      if (!submissionId && mode === 'new') {
+        const f = Object.fromEntries(new FormData(form).entries());
+        localStorage.setItem('last_details', JSON.stringify({ cm_name: f.cm_name, vo_name: f.vo_name, shg_name: f.shg_name }));
+        status.innerHTML = T('सहेज रहे हैं…', 'Saving…');
         const { data, error } = await sb.from('submissions').insert({
           cm_name: f.cm_name.trim(), vo_name: f.vo_name.trim() || null, shg_name: f.shg_name.trim(),
           meeting_date: f.meeting_date || null, meeting_number: f.meeting_number.trim() || null,
@@ -127,28 +177,40 @@
         }).select('id').single();
         if (error) throw error;
         submissionId = data.id;
+        rememberMeeting(submissionId);
+      } else if (!submissionId) {
+        // Earlier meeting: number the new photos after the ones already there.
+        const { data, error } = await sb.from('photos').select('page_no').eq('submission_id', pickedId);
+        if (error) throw error;
+        firstPage = Math.max(0, ...(data || []).map(p => p.page_no || 0)) + 1;
+        submissionId = pickedId;
       }
       for (let i = 0; i < chosen.length; i++) {
         if (uploaded[i]) continue;
-        status.textContent = `फोटो भेज रहे हैं / Uploading photo ${i + 1} of ${chosen.length}…`;
-        uploaded[i] = await uploadPhoto(submissionId, chosen[i], i + 1);
+        status.innerHTML = T(`फोटो भेज रहे हैं: ${i + 1} / ${chosen.length}…`, `Uploading photo ${i + 1} of ${chosen.length}…`);
+        uploaded[i] = await uploadPhoto(submissionId, chosen[i], firstPage + i);
       }
       location.href = 'meeting.html?id=' + submissionId;
     } catch (err) {
       console.error(err);
-      status.textContent = 'भेजने में दिक्कत / Upload problem. सिग्नल आने पर फिर से "भेजें" दबाएँ — फोटो इसी पेज पर सुरक्षित हैं। ' +
-        '/ Press Submit again when you have signal — your photos are kept on this page.';
+      status.innerHTML = T('भेजने में दिक्कत। सिग्नल आने पर फिर से "भेजें" दबाएँ — फोटो इसी पेज पर सुरक्षित हैं।',
+        'Upload problem. Press Submit again when you have signal — your photos are kept on this page.');
       btn.disabled = false;
     }
   });
 
-  // Recent submissions
-  const { data: recent } = await sb.from('submissions')
-    .select('id, shg_name, meeting_date, created_at, photos(count)')
-    .order('created_at', { ascending: false }).limit(5);
-  if (recent && recent.length) {
-    document.getElementById('recent').innerHTML = '<h2>हाल ही में / Recent</h2><ul class="list">' +
-      recent.map(s => `<li><a href="meeting.html?id=${s.id}">${esc(s.shg_name)} · ${fmtDate(s.meeting_date)} · ${(s.photos && s.photos[0] ? s.photos[0].count : 0)} फोटो</a></li>`).join('') +
+  // Meetings sent from this phone: used for "add to an earlier meeting" and the Recent list.
+  const ids = myMeetings();
+  if (ids.length) {
+    const { data } = await sb.from('submissions')
+      .select('id, cm_name, vo_name, shg_name, meeting_date, meeting_number, created_at, photos(id, removed_at)')
+      .in('id', ids.slice(0, 300));
+    mine = (data || []).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  }
+  if (mode === 'add') renderPick();
+  if (mine.length) {
+    document.getElementById('recent').innerHTML = `<h2>${T('हाल ही में (इस फोन से)', 'Recent (from this phone)')}</h2><ul class="list">` +
+      mine.slice(0, 5).map(s => `<li><a href="meeting.html?id=${s.id}">${meetingLine(s)} · ${photoCount(s)} ${T('फोटो', 'photos')}</a></li>`).join('') +
       '</ul>';
   }
 })();
