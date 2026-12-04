@@ -11,12 +11,13 @@
   <header>
     <a class="brand" href="index.html">SHG रजिस्टर</a>
     <nav id="nav" hidden>
-      <a href="index.html">नया / New</a>
-      <a href="all.html">सभी / All</a>
-      <button class="linklike" onclick="logout()">बाहर / Log out</button>
+      <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
+      <a href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
+      <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
+      <button class="linklike" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
     </nav>
   </header>
-  <main id="main"><p class="loading">लोड हो रहा है… / Loading…</p></main>
+  <main id="main"><p class="loading"><span class="l-hi">लोड हो रहा है…</span><span class="l-en">Loading…</span></p></main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
@@ -27,11 +28,22 @@ const sid = qs('id');
 let photos = [], records = [], dirty = false, lastStatus = '';
 
 // ─── Form fields ───
-function field(name, value, lowConf, cls = '') {
-  const unsure = lowConf.has(name) ? ' unsure' : '';
+function field(name, value, lowConf, cls = '', unsureAs = name) {
+  const unsure = lowConf.has(unsureAs) ? ' unsure' : '';
   const num = cls.includes('num') ? ' inputmode="decimal"' : '';
   return `<input name="${esc(name)}" value="${esc(value)}" class="${cls}${unsure}"${num}>`;
 }
+// A text with a Hindi and an English version: both inputs are in the form,
+// the toggle only shows one of them.
+function field2(name, d, lowConf, cls = '') {
+  return field(name + '_hi', d[name.split('.').pop() + '_hi'], lowConf, cls + ' l-hi', name) +
+         field(name, d[name.split('.').pop()], lowConf, cls + ' l-en');
+}
+function area2(name, hiVal, enVal, rows) {
+  return `<textarea name="${name}_hi" rows="${rows}" class="l-hi">${esc(hiVal)}</textarea>` +
+         `<textarea name="${name}" rows="${rows}" class="l-en">${esc(enVal)}</textarea>`;
+}
+const delBox = pre => `<input type="checkbox" name="${pre}delete" title="हटाएँ / delete">`;
 const bad3 = (a, b, c) => isNum(a) && isNum(b) && isNum(c) && a + b !== c;
 
 function attendanceForm(d, lc) {
@@ -43,21 +55,21 @@ function attendanceForm(d, lc) {
     const sel = v => (m.attendance === v ? ' selected' : '');
     return `<tr class="${mismatch ? 'mismatch' : ''}${isNew ? ' new-row' : ''}">
       <td>${field(pre + 'serial_number', m.serial_number, lc, 'num tiny')}</td>
-      <td>${field(pre + 'name', m.name, lc, 'name')}</td>
+      <td>${field2(pre + 'name', m, lc, 'name')}</td>
       <td><select name="${pre}attendance" class="${lc.has(pre + 'attendance') ? 'unsure' : ''}">
             <option value=""></option><option value="P"${sel('P')}>P</option><option value="A"${sel('A')}>A</option>
           </select></td>
       <td>${field(pre + 'previous_savings', m.previous_savings, lc, 'num')}</td>
       <td>${field(pre + 'today_savings', m.today_savings, lc, 'num')}</td>
       <td>${field(pre + 'total_savings', m.total_savings, lc, 'num')}</td>
-      <td>${isNew ? '' : `<input type="checkbox" name="${pre}delete" title="हटाएँ / delete">`}</td>
+      <td>${isNew ? '' : delBox(pre)}</td>
     </tr>`;
   }).join('');
   return `<input type="hidden" name="n_members" value="${members.length + 2}">
     <div class="table-wrap"><table class="edit">
-      <thead><tr><th>#</th><th>नाम / Name</th><th>P/A</th><th>पिछला<br>Prev</th><th>आज<br>Today</th><th>कुल<br>Total</th><th>✕</th></tr></thead>
+      <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>P/A</th><th>${T('पिछला', 'Prev')}</th><th>${T('आज', 'Today')}</th><th>${T('कुल', 'Total')}</th><th>✕</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-    <p class="hint">नीचे की खाली पंक्तियों में छूटे सदस्य जोड़ें / Add missing members in the blank rows.</p>`;
+    <p class="hint">${T('नीचे की खाली पंक्तियों में छूटे सदस्य जोड़ें।', 'Add missing members in the blank rows.')}</p>`;
 }
 
 function minutesForm(d, lc) {
@@ -68,70 +80,72 @@ function minutesForm(d, lc) {
     const pre = `loan_transactions[${i}].`;
     const isNew = !Object.keys(ln).length;
     return `<tr class="${isNew ? 'new-row' : ''}">
-      <td>${field(pre + 'member_name', ln.member_name, lc, 'name')}</td>
+      <td>${field2(pre + 'member_name', ln, lc, 'name')}</td>
       <td>${field(pre + 'amount', ln.amount, lc, 'num')}</td>
       <td>${field(pre + 'lender', ln.lender, lc)}</td>
-      <td>${field(pre + 'notes', ln.notes, lc)}</td>
-      <td>${isNew ? '' : `<input type="checkbox" name="${pre}delete" title="हटाएँ / delete">`}</td>
+      <td>${field2(pre + 'notes', ln, lc)}</td>
+      <td>${isNew ? '' : delBox(pre)}</td>
     </tr>`;
   }).join('');
   return `<div class="row2">
-      <label>उपस्थित / Present ${field('members_present', d.members_present, lc, 'num')}</label>
-      <label>अनुपस्थित / Absent ${field('members_absent', d.members_absent, lc, 'num')}</label>
+      <label>${T('उपस्थित', 'Present')} ${field('members_present', d.members_present, lc, 'num')}</label>
+      <label>${T('अनुपस्थित', 'Absent')} ${field('members_absent', d.members_absent, lc, 'num')}</label>
     </div>
     <div class="row3 ${fbad ? 'mismatch' : ''}">
-      <label>पिछला बचत / Opening ${field('financial_summary.opening_savings', fin.opening_savings, lc, 'num')}</label>
-      <label>आज का बचत / Today ${field('financial_summary.today_collection', fin.today_collection, lc, 'num')}</label>
-      <label>कुल / Closing ${field('financial_summary.closing_balance', fin.closing_balance, lc, 'num')}</label>
+      <label>${T('पिछला बचत', 'Opening savings')} ${field('financial_summary.opening_savings', fin.opening_savings, lc, 'num')}</label>
+      <label>${T('आज का बचत', 'Today')} ${field('financial_summary.today_collection', fin.today_collection, lc, 'num')}</label>
+      <label>${T('कुल', 'Closing')} ${field('financial_summary.closing_balance', fin.closing_balance, lc, 'num')}</label>
     </div>
-    <label>चर्चा के विषय (एक पंक्ति में एक) / Agenda items (one per line)
-      <textarea name="agenda_items" rows="4">${esc((d.agenda_items || []).join('\n'))}</textarea>
+    <label>${T('चर्चा के विषय (एक पंक्ति में एक)', 'Agenda items (one per line)')}
+      ${area2('agenda_items', (d.agenda_items_hi || []).join('\n'), (d.agenda_items || []).join('\n'), 4)}
     </label>
-    <h3>ऋण / Loans</h3>
+    <h3>${T('ऋण', 'Loans')}</h3>
     <input type="hidden" name="n_loans" value="${loans.length + 2}">
     <div class="table-wrap"><table class="edit">
-      <thead><tr><th>सदस्य / Member</th><th>राशि / Amount</th><th>किससे / Lender</th><th>टिप्पणी / Notes</th><th>✕</th></tr></thead>
+      <thead><tr><th>${T('सदस्य', 'Member')}</th><th>${T('राशि', 'Amount')}</th><th>${T('किससे', 'Lender')}</th><th>${T('टिप्पणी', 'Notes')}</th><th>✕</th></tr></thead>
       <tbody>${loanRows}</tbody></table></div>
-    <label>सारांश / Summary
-      <textarea name="raw_notes" rows="3">${esc(d.raw_notes)}</textarea>
+    <label>${T('सारांश', 'Summary')}
+      ${area2('raw_notes', d.raw_notes_hi, d.raw_notes, 3)}
     </label>`;
 }
 
 function recordForm(r, savedId) {
   const d = r.data, lc = new Set(d.low_confidence_fields || []);
-  const title = r.type === 'meeting_attendance_table' ? 'उपस्थिति और बचत / Attendance &amp; savings' : 'बैठक कार्यवाही / Meeting minutes';
+  const title = r.type === 'meeting_attendance_table' ? T('उपस्थिति और बचत', 'Attendance &amp; savings') : T('बैठक कार्यवाही', 'Meeting minutes');
   return `<form class="record" id="rec-${r.id}" data-id="${r.id}">
-    <h2>${title}${r.confirmed ? ' <span class="tag ok">✔ पुष्टि / Confirmed</span>' : ''}</h2>
-    ${savedId === r.id ? '<p class="saved">सेव हो गया / Saved</p>' : ''}
+    <h2>${title}${r.confirmed ? ` <span class="tag ok">✔ ${T('पुष्टि हुई', 'Confirmed')}</span>` : ''}</h2>
+    ${savedId === r.id ? `<p class="saved">${T('सेव हो गया', 'Saved')}</p>` : ''}
     ${r.flags.length ? `<ul class="flags">${r.flags.map(f => `<li>⚠ ${esc(f)}</li>`).join('')}</ul>` : ''}
     <div class="row2">
-      <label>तारीख / Date ${field('meeting_date', d.meeting_date, lc)}</label>
-      <label>बैठक संख्या / No. ${field('meeting_number', d.meeting_number, lc, 'num')}</label>
+      <label>${T('तारीख', 'Date')} ${field('meeting_date', d.meeting_date, lc)}</label>
+      <label>${T('बैठक संख्या', 'Meeting no.')} ${field('meeting_number', d.meeting_number, lc, 'num')}</label>
     </div>
     ${r.type === 'meeting_attendance_table' ? attendanceForm(d, lc) : minutesForm(d, lc)}
-    <button class="primary" type="submit">${r.confirmed ? 'फिर से सेव करें / Save again' : '✔ सही है, सेव करें / Correct — save'}</button>
+    <button class="primary" type="submit">${r.confirmed ? T('फिर से सेव करें', 'Save again') : '✔ ' + T('सही है, सेव करें', 'Correct — save')}</button>
   </form>`;
 }
 
 function photoStatus(p, recs) {
   const stale = p.status === 'processing' && Date.now() - Date.parse(p.started_at || 0) > STALE_MS;
-  const retry = `<button type="button" onclick="retry('${p.id}')">फिर से / Retry</button>`;
-  if (p.status === 'queued') return '⏳ कतार में / Waiting';
-  if (p.status === 'processing') return stale ? `<span class="error">बहुत देर हो गई / Taking too long</span><br>${retry}` : '⏳ पढ़ रहे हैं / Reading…';
-  if (p.status === 'error') return `<span class="error">❌ नहीं पढ़ पाए / Could not read: ${esc(p.error)}</span><br>${retry}`;
+  const retry = `<button type="button" onclick="retry('${p.id}')">${T('फिर से', 'Retry')}</button>`;
+  if (p.status === 'queued') return '⏳ ' + T('कतार में', 'Waiting');
+  if (p.status === 'processing') return stale ? `<span class="error">${T('बहुत देर हो गई', 'Taking too long')}</span><br>${retry}` : '⏳ ' + T('पढ़ रहे हैं…', 'Reading…');
+  if (p.status === 'error') return `<span class="error">❌ ${T('नहीं पढ़ पाए', 'Could not read')}: ${esc(p.error)}</span><br>${retry}`;
   if (p.status === 'retake') {
     let info = {};
     try { info = JSON.parse(p.error || '{}'); } catch (e) { /* plain text */ }
-    const reason = RETAKE_REASONS[info.problem] || RETAKE_REASONS.other;
-    return `<span class="error">📷 दोबारा फोटो लें / Please retake this photo</span><br>
-      <strong>${esc(reason)}</strong>${info.note ? `<br><span class="hint">${esc(info.note)}</span>` : ''}<br>
-      <button type="button" onclick="document.getElementById('add-camera').click()">📷 दोबारा लें / Retake</button>`;
+    const [hi, en] = RETAKE_REASONS[info.problem] || RETAKE_REASONS.other;
+    const note = info.note_hi || info.note
+      ? `<br><span class="hint">${T(esc(info.note_hi || info.note), esc(info.note || info.note_hi))}</span>` : '';
+    return `<span class="error">📷 ${T('दोबारा फोटो लें', 'Please retake this photo')}</span><br>
+      <strong>${T(hi, en)}</strong>${note}<br>
+      <button type="button" onclick="document.getElementById('add-camera').click()">📷 ${T('दोबारा लें', 'Retake')}</button>`;
   }
   if (!recs.length) {
     const seen = (p.pages || []).map(x => x.type).join(', ');
-    return `<span class="error">इस फोटो में बैठक का पेज नहीं मिला / No meeting page found in this photo${seen ? ' (' + esc(seen) + ')' : ''}</span><br>${retry}`;
+    return `<span class="error">${T('इस फोटो में बैठक का पेज नहीं मिला', 'No meeting page found in this photo')}${seen ? ' (' + esc(seen) + ')' : ''}</span><br>${retry}`;
   }
-  return '✅ पढ़ लिया / Read';
+  return '✅ ' + T('पढ़ लिया', 'Read');
 }
 
 // ─── Load + render ───
@@ -142,7 +156,7 @@ async function load(savedId) {
     sb.from('records').select('*').eq('submission_id', sid).order('created_at'),
   ]);
   const main = document.getElementById('main');
-  if (!s.data) { main.innerHTML = '<p class="error">बैठक नहीं मिली / Meeting not found.</p>'; return; }
+  if (!s.data) { main.innerHTML = `<p class="error">${T('बैठक नहीं मिली।', 'Meeting not found.')}</p>`; return; }
   photos = ph.data || [];
   records = rec.data || [];
   lastStatus = JSON.stringify(photos.map(p => [p.id, p.status]));
@@ -158,35 +172,36 @@ async function load(savedId) {
   main.innerHTML = `
     <h1>${esc(sub.shg_name)}</h1>
     <p class="meta">${sub.vo_name ? 'VO: ' + esc(sub.vo_name) + ' · ' : ''}CM: ${esc(sub.cm_name)} ·
-      बैठक / Meeting: ${fmtDate(sub.meeting_date)}${sub.meeting_number ? ' · #' + esc(sub.meeting_number) : ''}</p>
-    ${pending ? `<p class="banner">⏳ फोटो पढ़ी जा रही हैं… यह पेज अपने आप अपडेट होगा।<br>
-      Reading photos… this page updates by itself (about 1 minute per photo).</p>` : ''}
-    <p class="legend"><span class="unsure-sample">पीला</span> = पक्का नहीं, जाँचें / yellow = unsure, please check ·
-      <span class="mismatch-sample">लाल</span> = जोड़ नहीं मिलता / red = totals don't add up</p>
+      ${T('बैठक', 'Meeting')}: ${fmtDate(sub.meeting_date)}${sub.meeting_number ? ' · #' + esc(sub.meeting_number) : ''}</p>
+    ${pending ? `<p class="banner">⏳ ${T('फोटो पढ़ी जा रही हैं… यह पेज अपने आप अपडेट होगा (हर फोटो में लगभग 1 मिनट)।',
+      'Reading photos… this page updates by itself (about 1 minute per photo).')}</p>` : ''}
+    <p class="legend">${T('<span class="unsure-sample">पीला</span> = पक्का नहीं, जाँचें',
+      '<span class="unsure-sample">yellow</span> = unsure, please check')} ·
+      ${T('<span class="mismatch-sample">लाल</span> = जोड़ नहीं मिलता', '<span class="mismatch-sample">red</span> = totals don\'t add up')}</p>
     ${photos.map((p, i) => {
       const recs = records.filter(r => r.photo_id === p.id);
       return `<section class="card photo-card">
         <div class="photo-head">
           <a href="${urlFor[p.id] || '#'}" target="_blank"><img class="thumb" src="${urlFor[p.id] || ''}" alt="photo ${i + 1}"></a>
-          <div><strong>फोटो / Photo ${i + 1}</strong><br>${photoStatus(p, recs)}</div>
+          <div><strong>${T('फोटो', 'Photo')} ${i + 1}</strong><br>${photoStatus(p, recs)}</div>
         </div>
         ${recs.map(r => recordForm(r, savedId)).join('')}
       </section>`;
     }).join('')}
     <section class="card">
-      <h2>और फोटो जोड़ें / Add or retake photos</h2>
-      <p class="hint">इसी बैठक में नई फोटो जोड़ें (जैसे धुंधली फोटो की जगह) / Add photos to this same meeting (e.g. to replace a blurry one).</p>
+      <h2>${T('और फोटो जोड़ें', 'Add or retake photos')}</h2>
+      <p class="hint">${T('इसी बैठक में नई फोटो जोड़ें (जैसे धुंधली फोटो की जगह)।', 'Add photos to this same meeting (e.g. to replace a blurry one).')}</p>
       <div class="photo-buttons">
-        <label class="button">📷 फोटो लें / Take photo
+        <label class="button">📷 ${T('फोटो लें', 'Take photo')}
           <input id="add-camera" type="file" accept="image/*" capture="environment" hidden onchange="addPhotos(this)">
         </label>
-        <label class="button">🖼️ गैलरी से / From gallery
+        <label class="button">🖼️ ${T('गैलरी से', 'From gallery')}
           <input id="add-gallery" type="file" accept="image/*" multiple hidden onchange="addPhotos(this)">
         </label>
       </div>
       <p id="add-status" class="hint"></p>
     </section>
-    <p><a class="button" href="index.html">+ नई बैठक / New meeting</a></p>`;
+    <p><a class="button" href="index.html">+ ${T('नई बैठक', 'New meeting')}</a></p>`;
 
   document.querySelectorAll('form.record').forEach(f => {
     f.addEventListener('input', () => { dirty = true; });
@@ -215,10 +230,10 @@ function applyEdits(type, old, form) {
     data.members = [];
     for (let i = 0; i < Number(g('n_members')); i++) {
       const p = `members[${i}].`;
-      const name = textVal(g(p + 'name'));
-      if (!name || checked(p + 'delete')) continue;
+      const name = textVal(g(p + 'name')), name_hi = textVal(g(p + 'name_hi'));
+      if ((!name && !name_hi) || checked(p + 'delete')) continue;
       data.members.push({
-        serial_number: numVal(g(p + 'serial_number')), name,
+        serial_number: numVal(g(p + 'serial_number')), name, name_hi,
         attendance: textVal(g(p + 'attendance')),
         previous_savings: numVal(g(p + 'previous_savings')),
         today_savings: numVal(g(p + 'today_savings')),
@@ -232,16 +247,19 @@ function applyEdits(type, old, form) {
     for (const k of ['opening_savings', 'today_collection', 'closing_balance']) {
       data.financial_summary[k] = numVal(g('financial_summary.' + k));
     }
-    data.agenda_items = g('agenda_items').split('\n').map(s => s.trim()).filter(Boolean);
+    const lines = v => v.split('\n').map(s => s.trim()).filter(Boolean);
+    data.agenda_items = lines(g('agenda_items'));
+    data.agenda_items_hi = lines(g('agenda_items_hi'));
     data.raw_notes = textVal(g('raw_notes'));
+    data.raw_notes_hi = textVal(g('raw_notes_hi'));
     data.loan_transactions = [];
     for (let i = 0; i < Number(g('n_loans')); i++) {
       const p = `loan_transactions[${i}].`;
-      const name = textVal(g(p + 'member_name'));
-      if (!name || checked(p + 'delete')) continue;
+      const name = textVal(g(p + 'member_name')), name_hi = textVal(g(p + 'member_name_hi'));
+      if ((!name && !name_hi) || checked(p + 'delete')) continue;
       data.loan_transactions.push({
-        member_name: name, amount: numVal(g(p + 'amount')),
-        lender: textVal(g(p + 'lender')), notes: textVal(g(p + 'notes')),
+        member_name: name, member_name_hi: name_hi, amount: numVal(g(p + 'amount')),
+        lender: textVal(g(p + 'lender')), notes: textVal(g(p + 'notes')), notes_hi: textVal(g(p + 'notes_hi')),
       });
     }
   }
@@ -262,7 +280,7 @@ async function saveRecord(ev) {
     updated_at: new Date().toISOString(), updated_by: session.user.id,
   }).eq('id', r.id);
   if (error) {
-    alert('सेव नहीं हुआ / Could not save: ' + error.message + '\nसिग्नल आने पर फिर से दबाएँ / Try again when you have signal.');
+    alert(LT('सेव नहीं हुआ: ', 'Could not save: ') + error.message + '\n' + LT('सिग्नल आने पर फिर से दबाएँ।', 'Try again when you have signal.'));
     btn.disabled = false;
     return;
   }
@@ -277,12 +295,12 @@ async function addPhotos(input) {
   let next = Math.max(0, ...photos.map(p => p.page_no || 0)) + 1;
   try {
     for (let i = 0; i < files.length; i++) {
-      status.textContent = `फोटो भेज रहे हैं / Uploading photo ${i + 1} of ${files.length}…`;
+      status.textContent = LT(`फोटो भेज रहे हैं: ${i + 1} / ${files.length}…`, `Uploading photo ${i + 1} of ${files.length}…`);
       await uploadPhoto(sid, files[i], next++);
     }
   } catch (err) {
     console.error(err);
-    status.textContent = 'भेजने में दिक्कत / Upload problem — please try again when you have signal.';
+    status.textContent = LT('भेजने में दिक्कत — सिग्नल आने पर फिर से कोशिश करें।', 'Upload problem — please try again when you have signal.');
     return;
   }
   await load();

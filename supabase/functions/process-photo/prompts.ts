@@ -41,13 +41,15 @@ reliably. problem is the main reason (none if readable):
 - glare: light reflection hides writing
 - not_a_register: not a page from an SHG meeting register
 - other: anything else (explain in note)
-note is one short English sentence for the community mobiliser, e.g. "The right side of the table is cut off."`;
+note is one short English sentence for the community mobiliser, e.g. "The right side of the table is cut off."
+note_hi is the same sentence in simple Hindi (Devanagari).`;
 
 export const CLASSIFY_SCHEMA = obj({
   photo_quality: obj({
     readable: { type: "boolean" },
     problem: { type: "string", enum: ["none", "blurry", "cut_off", "too_dark", "glare", "not_a_register", "other"] },
     note: str,
+    note_hi: str,
   }),
   pages: arr(obj({
     position: { type: "string", enum: ["left", "right", "full"] },
@@ -81,8 +83,10 @@ IMPORTANT — handwriting ambiguities to watch for:
 - If you remain unsure about a value after re-reading, add the field to low_confidence_fields,
   using paths like "meeting_date" or "members[3].today_savings" (0-based index).
 
-Write meeting_date as DD/MM/YYYY. Transliterate Hindi names to Roman script
-(e.g., राखी देवी → Rakhi Devi). Extract every row that has a name. Use null for anything not present.`;
+Write meeting_date as DD/MM/YYYY. For each member give the name twice:
+- name_hi: exactly as written in the register, in Devanagari (e.g., राखी देवी)
+- name: transliterated to Roman script (e.g., Rakhi Devi)
+Extract every row that has a name. Use null for anything not present.`;
 
 export const ATTENDANCE_SCHEMA = obj({
   meeting_date: nullable(str),
@@ -92,6 +96,7 @@ export const ATTENDANCE_SCHEMA = obj({
   members: arr(obj({
     serial_number: nullable(int),
     name: str,
+    name_hi: str,
     attendance: nullable({ type: "string", enum: ["P", "A"] }),
     previous_savings: nullable(num),
     today_savings: nullable(num),
@@ -110,7 +115,8 @@ If the photo shows two pages, use only the page that has the minutes.
 
 This page contains meeting minutes written in Hindi. Extract:
 1. Meeting metadata (date, number, attendance count)
-2. Agenda items discussed (translated to English)
+2. Agenda items discussed: agenda_items_hi in Hindi (Devanagari, as written), and the same
+   items translated to English in agenda_items (same order, same count)
 3. Financial summary at the bottom (usually पिछला/पारम्भिक बचत, आज का बचत/योगदान, कुल/अंतिम)
 4. Any loan transactions mentioned (member, amount, lender institution if mentioned, other details)
 
@@ -122,8 +128,11 @@ IMPORTANT — handwriting ambiguities to watch for:
   using paths like "meeting_date", "financial_summary.closing_balance" or
   "loan_transactions[0].amount" (0-based index).
 
-Write meeting_date as DD/MM/YYYY. Transliterate names to Roman script.
-raw_notes is a brief English summary of the main discussion points. Use null for anything not present.`;
+Write meeting_date as DD/MM/YYYY. Give every person's name twice: member_name_hi in Devanagari
+exactly as written, and member_name transliterated to Roman script. Loan notes likewise: notes_hi
+in Hindi, notes in English.
+raw_notes is a brief English summary of the main discussion points; raw_notes_hi is the same
+summary in simple Hindi (Devanagari). Use null for anything not present.`;
 
 export const MINUTES_SCHEMA = obj({
   meeting_date: nullable(str),
@@ -132,6 +141,7 @@ export const MINUTES_SCHEMA = obj({
   members_present: nullable(int),
   members_absent: nullable(int),
   agenda_items: arr(str),
+  agenda_items_hi: arr(str),
   financial_summary: obj({
     opening_savings: nullable(num),
     today_collection: nullable(num),
@@ -139,11 +149,14 @@ export const MINUTES_SCHEMA = obj({
   }),
   loan_transactions: arr(obj({
     member_name: str,
+    member_name_hi: str,
     amount: nullable(num),
     lender: nullable(str),
     notes: nullable(str),
+    notes_hi: nullable(str),
   })),
   raw_notes: nullable(str),
+  raw_notes_hi: nullable(str),
 });
 
 // ─── Arithmetic checks (same rules as the website) ────────

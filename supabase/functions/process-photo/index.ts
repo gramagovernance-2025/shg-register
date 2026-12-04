@@ -111,7 +111,7 @@ async function processPhoto(admin: any, photo: any) {
     if (!quality.readable || !types.length) {
       const problem = !types.length && quality.readable ? "not_a_register" : quality.problem;
       await admin.from("photos").update({
-        status: "retake", error: JSON.stringify({ problem, note: quality.note || "" }), pages, model: MODEL,
+        status: "retake", error: JSON.stringify({ problem, note: quality.note || "", note_hi: quality.note_hi || "" }), pages, model: MODEL,
         input_tokens: usage.input, output_tokens: usage.output, processed_at: new Date().toISOString(),
       }).eq("id", photo.id);
       return;

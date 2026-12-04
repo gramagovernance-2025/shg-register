@@ -11,27 +11,27 @@
   <header>
     <a class="brand" href="index.html">SHG रजिस्टर</a>
     <nav id="nav" hidden>
-      <a href="index.html">नया / New</a>
-      <a href="all.html">सभी / All</a>
-      <button class="linklike" onclick="logout()">बाहर / Log out</button>
+      <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
+      <a href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
+      <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
+      <button class="linklike" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
     </nav>
   </header>
   <main>
-    <h1>सभी बैठकें / All submissions</h1>
+    <h1><span class="l-hi">सभी बैठकें</span><span class="l-en">All submissions</span></h1>
     <div id="totals" class="totals"></div>
     <p class="downloads">
-      CSV डाउनलोड / Download:
-      <button class="button" onclick="exportCsv('attendance')">Attendance</button>
-      <button class="button" onclick="exportCsv('minutes')">Minutes</button>
-      <button class="button" onclick="exportCsv('loans')">Loans</button>
+      <span class="l-hi">CSV डाउनलोड:</span><span class="l-en">Download CSV:</span>
+      <button class="button" onclick="exportCsv('attendance')"><span class="l-hi">उपस्थिति</span><span class="l-en">Attendance</span></button>
+      <button class="button" onclick="exportCsv('minutes')"><span class="l-hi">कार्यवाही</span><span class="l-en">Minutes</span></button>
+      <button class="button" onclick="exportCsv('loans')"><span class="l-hi">ऋण</span><span class="l-en">Loans</span></button>
     </p>
     <div class="table-wrap">
       <table class="list-table">
         <thead>
-          <tr><th>Submitted</th><th>CM</th><th>VO</th><th>SHG</th><th>Meeting</th>
-              <th>Photos</th><th>Pages read</th><th>Confirmed</th><th>Flagged</th><th>Status</th></tr>
+          <tr id="head-row"></tr>
         </thead>
-        <tbody id="rows"><tr><td colspan="10" class="loading">Loading…</td></tr></tbody>
+        <tbody id="rows"><tr><td colspan="10" class="loading"><span class="l-hi">लोड हो रहा है…</span><span class="l-en">Loading…</span></td></tr></tbody>
       </table>
     </div>
   </main>
@@ -58,7 +58,41 @@ async function fetchAll(table, columns) {
   }
 }
 
+// Read-only view of one record, in both languages (the toggle shows one)
+const nv = v => (v === null || v === undefined || v === '' ? '—' : esc(v));
+const both = (hi, en) => T(nv(hi || en), nv(en || hi));
+function viewRecord(r) {
+  const d = r.data || {};
+  const head = `<p><strong>${r.type === 'meeting_attendance_table' ? T('उपस्थिति और बचत', 'Attendance &amp; savings') : T('बैठक कार्यवाही', 'Meeting minutes')}</strong>
+    · ${T('तारीख', 'Date')}: ${nv(d.meeting_date)}${d.meeting_number ? ' · #' + esc(d.meeting_number) : ''}
+    ${r.edited ? ' · ' + T('CM ने सुधारा', 'corrected by CM') : ''}
+    ${(r.flags || []).length ? `<br><span class="error">⚠ ${r.flags.map(esc).join('; ')}</span>` : ''}</p>`;
+  if (r.type === 'meeting_attendance_table') {
+    return head + `<div class="table-wrap"><table class="view">
+      <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>P/A</th><th>${T('पिछला', 'Prev')}</th><th>${T('आज', 'Today')}</th><th>${T('कुल', 'Total')}</th></tr></thead>
+      <tbody>${(d.members || []).map(m => `<tr><td>${nv(m.serial_number)}</td><td>${both(m.name_hi, m.name)}</td>
+        <td>${nv(m.attendance)}</td><td>${nv(m.previous_savings)}</td><td>${nv(m.today_savings)}</td><td>${nv(m.total_savings)}</td></tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+  const f = d.financial_summary || {};
+  const hiItems = d.agenda_items_hi || [], enItems = d.agenda_items || [];
+  const list = items => items.length ? '<ul>' + items.map(x => `<li>${esc(x)}</li>`).join('') + '</ul>' : '—';
+  const loans = d.loan_transactions || [];
+  return head + `<p>${T('उपस्थित', 'Present')}: ${nv(d.members_present)} · ${T('अनुपस्थित', 'Absent')}: ${nv(d.members_absent)}<br>
+      ${T('पिछला बचत', 'Opening savings')}: ${nv(f.opening_savings)} · ${T('आज का बचत', 'Today')}: ${nv(f.today_collection)} · ${T('कुल', 'Closing')}: ${nv(f.closing_balance)}</p>
+    <p><strong>${T('चर्चा के विषय', 'Agenda')}</strong></p>
+    ${T(list(hiItems.length ? hiItems : enItems), list(enItems.length ? enItems : hiItems))}
+    ${loans.length ? `<p><strong>${T('ऋण', 'Loans')}</strong></p><div class="table-wrap"><table class="view">
+      <thead><tr><th>${T('सदस्य', 'Member')}</th><th>${T('राशि', 'Amount')}</th><th>${T('किससे', 'Lender')}</th><th>${T('टिप्पणी', 'Notes')}</th></tr></thead>
+      <tbody>${loans.map(ln => `<tr><td>${both(ln.member_name_hi, ln.member_name)}</td><td>${nv(ln.amount)}</td>
+        <td>${nv(ln.lender)}</td><td>${both(ln.notes_hi, ln.notes)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p><strong>${T('सारांश', 'Summary')}</strong><br>${both(d.raw_notes_hi, d.raw_notes)}</p>`;
+}
+
 function render() {
+  const cols = [['जमा किया', 'Submitted'], ['CM', 'CM'], ['VO', 'VO'], ['SHG', 'SHG'], ['बैठक', 'Meeting'],
+    ['फोटो', 'Photos'], ['पढ़े गए पेज', 'Pages read'], ['पुष्टि', 'Confirmed'], ['जाँचें', 'Flagged'], ['स्थिति', 'Status']];
+  document.getElementById('head-row').innerHTML = cols.map(([hi, en]) => `<th>${T(hi, en)}</th>`).join('');
   const bySub = id => ({
     photos: photos.filter(p => p.submission_id === id),
     recs: records.filter(r => r.submission_id === id),
@@ -69,16 +103,23 @@ function render() {
     const failed = ph.filter(p => p.status === 'error').length;
     const retake = ph.filter(p => p.status === 'retake').length;
     const flagged = recs.filter(r => r.flags && r.flags.length).length;
+    const confirmed = recs.filter(r => r.confirmed);
+    const order = r => (ph.find(p => p.id === r.photo_id) || {}).page_no || 0;
+    const view = confirmed.length ? `<tr class="view-row"><td colspan="10">
+      <details class="view-tables"><summary>${T(`पुष्टि की गई तालिकाएँ देखें (${confirmed.length})`, `View confirmed tables (${confirmed.length})`)}</summary>
+        ${confirmed.sort((a, b) => order(a) - order(b)).map(r => `<div class="view-block">${viewRecord(r)}</div>`).join('')}
+        ${recs.length > confirmed.length ? `<p class="hint">${T(`${recs.length - confirmed.length} अभी पुष्टि बाकी`, `${recs.length - confirmed.length} not yet confirmed`)}</p>` : ''}
+      </details></td></tr>` : '';
     return `<tr>
       <td><a href="meeting.html?id=${s.id}">${fmtTime(s.created_at)}</a></td>
       <td>${esc(s.cm_name)}</td><td>${esc(s.vo_name)}</td><td>${esc(s.shg_name)}</td>
       <td>${fmtDate(s.meeting_date)}${s.meeting_number ? ' #' + esc(s.meeting_number) : ''}</td>
       <td>${ph.length}</td><td>${recs.length}</td>
-      <td>${recs.filter(r => r.confirmed).length} / ${recs.length}</td>
+      <td>${confirmed.length} / ${recs.length}</td>
       <td>${flagged ? '⚠ ' + flagged : ''}</td>
-      <td>${pending ? '⏳ ' + pending + ' waiting ' : ''}${failed ? `<span class="error">❌ ${failed} failed</span> ` : ''}${retake ? `<span class="error">📷 ${retake} retake</span>` : ''}</td>
-    </tr>`;
-  }).join('') : '<tr><td colspan="10">No submissions yet.</td></tr>';
+      <td>${pending ? '⏳ ' + pending + ' ' + T('बाकी', 'waiting') + ' ' : ''}${failed ? `<span class="error">❌ ${failed} ${T('नहीं पढ़ पाए', 'failed')}</span> ` : ''}${retake ? `<span class="error">📷 ${retake} ${T('दोबारा लें', 'retake')}</span>` : ''}</td>
+    </tr>${view}`;
+  }).join('') : `<tr><td colspan="10">${T('अभी कोई बैठक नहीं।', 'No submissions yet.')}</td></tr>`;
 
   // Totals, including API usage and an estimated cost
   let inTok = 0, outTok = 0, cost = 0;
@@ -88,12 +129,12 @@ function render() {
     inTok += i; outTok += o; cost += (i * pi + o * po) / 1e6;
   }
   const read = photos.filter(p => p.status === 'done').length;
-  const box = (label, value) => `<div>${label}<strong>${value}</strong></div>`;
+  const box = (hi, en, value) => `<div>${T(hi, en)}<strong>${value}</strong></div>`;
   document.getElementById('totals').innerHTML =
-    box('Meetings', subs.length) + box('Photos', photos.length) + box('Photos read', read) +
-    box('Records confirmed', `${records.filter(r => r.confirmed).length} / ${records.length}`) +
-    box('Tokens (in / out)', `${(inTok / 1000).toFixed(0)}k / ${(outTok / 1000).toFixed(0)}k`) +
-    box('Est. API cost', '$' + cost.toFixed(2) + (read ? ` <small>(~$${(cost / Math.max(photos.filter(p => p.input_tokens).length, 1)).toFixed(3)}/photo)</small>` : ''));
+    box('बैठकें', 'Meetings', subs.length) + box('फोटो', 'Photos', photos.length) + box('पढ़ी गई फोटो', 'Photos read', read) +
+    box('पुष्टि हुए रिकॉर्ड', 'Records confirmed', `${records.filter(r => r.confirmed).length} / ${records.length}`) +
+    box('टोकन (इनपुट / आउटपुट)', 'Tokens (in / out)', `${(inTok / 1000).toFixed(0)}k / ${(outTok / 1000).toFixed(0)}k`) +
+    box('अनुमानित API खर्च', 'Est. API cost', '$' + cost.toFixed(2) + (read ? ` <small>(~$${(cost / Math.max(photos.filter(p => p.input_tokens).length, 1)).toFixed(3)}/photo)</small>` : ''));
 }
 
 function base(r) {
@@ -119,18 +160,20 @@ function exportCsv(kind) {
   for (const r of ordered) {
     const d = r.data || {};
     if (kind === 'attendance' && r.type === 'meeting_attendance_table') {
-      for (const m of d.members || []) out.push({ ...base(r), serial_number: m.serial_number, member_name: m.name,
+      for (const m of d.members || []) out.push({ ...base(r), serial_number: m.serial_number, member_name: m.name, member_name_hi: m.name_hi,
         attendance: m.attendance, previous_savings: m.previous_savings, today_savings: m.today_savings,
         total_savings: m.total_savings });
     } else if (kind === 'minutes' && r.type === 'meeting_minutes') {
       const f = d.financial_summary || {};
       out.push({ ...base(r), members_present: d.members_present, members_absent: d.members_absent,
         opening_savings: f.opening_savings, today_collection: f.today_collection, closing_balance: f.closing_balance,
-        agenda_items: (d.agenda_items || []).join(' | '), notes: d.raw_notes,
+        agenda_items: (d.agenda_items || []).join(' | '), agenda_items_hi: (d.agenda_items_hi || []).join(' | '),
+        notes: d.raw_notes, notes_hi: d.raw_notes_hi,
         n_loans: (d.loan_transactions || []).length });
     } else if (kind === 'loans' && r.type === 'meeting_minutes') {
       for (const ln of d.loan_transactions || []) out.push({ ...base(r), member_name: ln.member_name,
-        amount: ln.amount, lender: ln.lender, loan_notes: ln.notes });
+        member_name_hi: ln.member_name_hi, amount: ln.amount, lender: ln.lender,
+        loan_notes: ln.notes, loan_notes_hi: ln.notes_hi });
     }
   }
   downloadCsv(kind, out);
@@ -147,7 +190,7 @@ function exportCsv(kind) {
     subs.sort((a, b) => b.created_at.localeCompare(a.created_at));
     render();
   } catch (err) {
-    document.getElementById('rows').innerHTML = `<tr><td colspan="10" class="error">Could not load: ${esc(err.message)}</td></tr>`;
+    document.getElementById('rows').innerHTML = `<tr><td colspan="10" class="error">${T('लोड नहीं हुआ', 'Could not load')}: ${esc(err.message)}</td></tr>`;
   }
 })();
 </script>

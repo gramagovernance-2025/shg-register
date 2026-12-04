@@ -1,5 +1,25 @@
 // Shared helpers for all pages.
 
+// ─── Hindi / English toggle ───
+// Labels are written with both languages (<span class="l-hi">…</span><span class="l-en">…</span>);
+// the body class hides one. Switching never re-renders, so unsaved edits are kept.
+let LANG = localStorage.getItem('lang') === 'en' ? 'en' : 'hi';
+function applyLang() {
+  document.body.classList.toggle('lang-en', LANG === 'en');
+  document.body.classList.toggle('lang-hi', LANG === 'hi');
+  document.documentElement.lang = LANG;
+}
+function toggleLang() {
+  LANG = LANG === 'hi' ? 'en' : 'hi';
+  localStorage.setItem('lang', LANG);
+  applyLang();
+}
+// Both-language label as HTML: T('नाम', 'Name')
+function T(hi, en) { return `<span class="l-hi">${hi}</span><span class="l-en">${en}</span>`; }
+// Plain text in the current language (for alerts and status lines)
+function LT(hi, en) { return LANG === 'en' ? en : hi; }
+applyLang();
+
 function esc(v) {
   if (v === null || v === undefined) return '';
   return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -102,12 +122,12 @@ async function uploadPhoto(submissionId, file, pageNo) {
 
 // Why a photo needs to be retaken (set by the quality check)
 const RETAKE_REASONS = {
-  blurry: 'फोटो धुंधली है / Photo is blurry',
-  cut_off: 'पेज का कुछ हिस्सा फोटो से बाहर है / Part of the page is cut off',
-  too_dark: 'फोटो बहुत अंधेरी है / Photo is too dark',
-  glare: 'रोशनी की चमक से लिखावट छिप रही है / Glare hides the writing',
-  not_a_register: 'यह बैठक रजिस्टर का पेज नहीं लगता / This does not look like a meeting register page',
-  other: 'फोटो पढ़ी नहीं जा सकी / Photo could not be read',
+  blurry: ['फोटो धुंधली है', 'Photo is blurry'],
+  cut_off: ['पेज का कुछ हिस्सा फोटो से बाहर है', 'Part of the page is cut off'],
+  too_dark: ['फोटो बहुत अंधेरी है', 'Photo is too dark'],
+  glare: ['रोशनी की चमक से लिखावट छिप रही है', 'Glare hides the writing'],
+  not_a_register: ['यह बैठक रजिस्टर का पेज नहीं लगता', 'This does not look like a meeting register page'],
+  other: ['फोटो पढ़ी नहीं जा सकी', 'Photo could not be read'],
 };
 
 // ─── Start reading a photo (Edge Function answers immediately) ───
@@ -119,7 +139,7 @@ async function startProcessing(photoId) {
 
 // ─── CSV download (with BOM so Excel shows Hindi correctly) ───
 function downloadCsv(name, rows) {
-  if (!rows.length) { alert('No data yet / अभी कोई डेटा नहीं'); return; }
+  if (!rows.length) { alert(LT('अभी कोई डेटा नहीं', 'No data yet')); return; }
   const cols = Object.keys(rows[0]);
   const cell = v => {
     const s = v === null || v === undefined ? '' : String(v);

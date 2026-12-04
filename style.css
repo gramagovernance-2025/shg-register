@@ -97,3 +97,10 @@ button.linklike { background: none; border: none; color: #fff; padding: 0; font:
 .totals div { background: #fff; border-radius: 8px; padding: 8px 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .totals strong { display: block; font-size: 1.2em; }
 .small-link { font-size: .9em; }
+
+/* Hindi / English toggle */
+body.lang-hi .l-en, body.lang-en .l-hi { display: none !important; }
+.lang-toggle { border: 1px solid #fff !important; border-radius: 14px; padding: 2px 10px !important; }
+.view-tables summary { cursor: pointer; color: #2f5d50; }
+table.view td, table.view th { padding: 4px 6px; font-size: .9em; }
+.view-block { background: #fafbfc; border: 1px solid #e3e6eb; border-radius: 8px; padding: 8px; margin: 8px 0; }
