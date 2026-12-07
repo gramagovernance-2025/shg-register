@@ -24,7 +24,9 @@ two pages side by side (an open book/register).
 
 Document types:
 - passbook_savings: Individual member savings ledger with date-wise entries, cumulative savings (संचयी बचत)
-- meeting_attendance_table: Table with member list, attendance (P/A), previous savings, today's savings, total savings per row
+- meeting_attendance_table: Table with member list, attendance (P/A), previous savings, today's savings, total savings per row.
+  ALSO use this type for a simple numbered list of names of members present (no amounts), e.g. written below the minutes.
+  A page with minutes AND such a name list has both types (give two entries with the same position).
 - meeting_minutes: Narrative meeting notes with agenda, members present/absent count, financial summary (पिछला बचत, आज का बचत, कुल), and any loans
 - cover_page: Book cover or instructions page
 - empty_template: Blank printed form with no handwritten data
@@ -82,6 +84,12 @@ IMPORTANT — handwriting ambiguities to watch for:
   If they don't add up, re-examine — you may have misread a digit.
 - If you remain unsure about a value after re-reading, add the field to low_confidence_fields,
   using paths like "meeting_date" or "members[3].today_savings" (0-based index).
+
+SIMPLE ATTENDANCE LIST: some SHGs write no table, only a numbered list (e.g. 1 to 14) with names written
+against some numbers: the named members are the ones present. Then return one entry per WRITTEN name with
+attendance "P", its number as serial_number (a name written between two numbers belongs to the nearer one;
+mark serial_number unsure if it is unclear), and previous/today/total savings null. Skip numbers with no name
+(we don't know who they are). Set summary.total_present to the number of names.
 
 Write meeting_date as DD/MM/YYYY. For each member give the name twice:
 - name_hi: exactly as written in the register, in Devanagari (e.g., राखी देवी)
