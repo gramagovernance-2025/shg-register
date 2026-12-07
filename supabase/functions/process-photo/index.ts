@@ -5,6 +5,7 @@
 // It answers immediately (202) and keeps working in the background, so the
 // CM can close their phone and the reading still finishes.
 //
+// Callers: team accounts (any photo) or phones signed in anonymously (own meetings only).
 // Secrets needed (Supabase → Edge Functions → Secrets): ANTHROPIC_API_KEY.
 // Optional: CLAUDE_MODEL (default claude-opus-5-5).
 // Deploy with --no-verify-jwt: the caller's login is checked below instead.
@@ -23,6 +24,7 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const MODEL = Deno.env.get("CLAUDE_MODEL") ?? "claude-opus-5-5";
 const BUCKET = "register-photos";
 const STALE_MS = 5 * 60 * 1000; // a "processing" photo older than this may be retried
+const DAILY_LIMIT = 100;        // photos a phone (no login) may have read per 24 hours
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -152,7 +154,8 @@ async function processPhoto(admin: any, photo: any) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   try {
-    // Only logged-in CMs / team members may spend API credits.
+    // Team accounts may read any photo. Phones (anonymous sign-in, no password)
+    // may read only photos of meetings they created, up to DAILY_LIMIT a day.
     const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
     });
@@ -160,14 +163,30 @@ Deno.serve(async (req) => {
     if (!user) return json({ error: "Not logged in" }, 401);
 
     const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
-    const { data: profile } = await admin.from("profiles").select("role").eq("id", user.id).single();
-    if (!profile) return json({ error: "Not authorized" }, 403);
+    const { data: profile } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
 
     const { photoId } = await req.json();
     if (!photoId) return json({ error: "photoId is required" }, 400);
 
-    const { data: photo } = await admin.from("photos").select("*").eq("id", photoId).single();
+    const { data: photo } = await admin.from("photos")
+      .select("*, submissions!inner(created_by)").eq("id", photoId).single();
     if (!photo) return json({ error: "Photo not found" }, 404);
+    const owner = photo.submissions?.created_by;
+    delete photo.submissions;   // keep `photo` a plain photos row
+    if (!profile) {
+      if (owner !== user.id) return json({ error: "Not authorized" }, 403);
+      const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      const { count } = await admin.from("photos")
+        .select("id, submissions!inner(created_by)", { count: "exact", head: true })
+        .eq("submissions.created_by", user.id).gte("started_at", since).neq("id", photoId);
+      if ((count ?? 0) >= DAILY_LIMIT) {
+        await admin.from("photos").update({
+          status: "error", error: `Daily photo limit reached (${DAILY_LIMIT} a day) — contact the team`,
+          processed_at: new Date().toISOString(),
+        }).eq("id", photoId);
+        return json({ error: "Daily photo limit reached" }, 429);
+      }
+    }
 
     const startedAt = photo.started_at ? Date.parse(photo.started_at) : 0;
     if (photo.status === "processing" && Date.now() - startedAt < STALE_MS) {

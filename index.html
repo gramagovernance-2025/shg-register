@@ -12,9 +12,10 @@
     <a class="brand" href="index.html">समूह रजिस्टर</a>
     <nav id="nav" hidden>
       <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
-      <a href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
+      <a class="team-only" href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
       <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
-      <button class="linklike" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
+      <button class="linklike team-only" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
+      <a class="guest-only" href="login.html"><span class="l-hi">टीम</span><span class="l-en">Team</span></a>
     </nav>
   </header>
   <main>

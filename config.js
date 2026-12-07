@@ -4,13 +4,10 @@
 const SUPABASE_URL = 'https://vytqfopsgczcndznyddy.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_QOVgExLHkzi_JnwUeu2igA_378KsY8a';
 
-// The shared login used by all CMs. They only type the password.
-// (Create this user in Supabase → Authentication → Users.)
-const CM_LOGIN_EMAIL = 'cm@shg-register.app';
-
 const PHOTO_BUCKET = 'register-photos';
 
-// Phones stay logged in (localStorage) so CMs don't retype the password.
+// Sessions are kept in localStorage: each phone keeps its anonymous identity
+// (and so its own meetings) until the browser data is cleared.
 // Named `sb`, not `supabase`: the CDN bundle already declares `supabase`.
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storage: window.localStorage },

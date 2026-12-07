@@ -4,7 +4,9 @@
 --
 -- Security model (same as SACCI): the website's publishable key is public;
 -- Row Level Security rules below decide what a logged-in user may do.
---   cm    = community mobiliser: submit meetings, view, correct records
+--   phone = CM / MBK, no password: signed in anonymously; sees and corrects only
+--           the meetings it created (needs "Allow anonymous sign-ins" ON)
+--   cm    = team account with a profile: sees and corrects all meetings
 --   admin = our team: all of the above + delete
 -- Only the process-photo Edge Function (service role) writes extracted records.
 
@@ -77,6 +79,20 @@ language sql stable security definer set search_path = public as $$
   select exists(select 1 from profiles where id = auth.uid() and role = 'admin');
 $$;
 
+-- Does the current user own this meeting?
+create or replace function owns_submission(sid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from submissions where id = sid and created_by = auth.uid());
+$$;
+-- Same, from a storage path "<meeting id>/<file>.jpg"
+create or replace function owns_photo_path(path text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from submissions
+                where id::text = split_part(path, '/', 1) and created_by = auth.uid());
+$$;
+grant execute on function owns_submission(uuid) to authenticated;
+grant execute on function owns_photo_path(text) to authenticated;
+
 -- ─── ROW LEVEL SECURITY ────────────────────────────────────
 alter table profiles enable row level security;
 alter table submissions enable row level security;
@@ -87,27 +103,46 @@ drop policy if exists "read own profile" on profiles;
 create policy "read own profile" on profiles for select using (id = auth.uid());
 
 drop policy if exists "members read submissions" on submissions;
-create policy "members read submissions" on submissions for select using (is_member());
+drop policy if exists "read submissions" on submissions;
+create policy "read submissions" on submissions for select
+  using (is_member() or created_by = auth.uid());
 drop policy if exists "members insert submissions" on submissions;
-create policy "members insert submissions" on submissions for insert with check (is_member());
+drop policy if exists "insert submissions" on submissions;
+create policy "insert submissions" on submissions for insert
+  with check (is_member() or created_by = auth.uid());
 drop policy if exists "members update submissions" on submissions;
-create policy "members update submissions" on submissions for update using (is_member()) with check (is_member());
+drop policy if exists "update submissions" on submissions;
+create policy "update submissions" on submissions for update
+  using (is_member() or created_by = auth.uid()) with check (is_member() or created_by = auth.uid());
+
 drop policy if exists "admins delete submissions" on submissions;
 create policy "admins delete submissions" on submissions for delete using (is_admin());
 
 drop policy if exists "members read photos" on photos;
-create policy "members read photos" on photos for select using (is_member());
+drop policy if exists "read photos" on photos;
+create policy "read photos" on photos for select
+  using (is_member() or owns_submission(submission_id));
 drop policy if exists "members insert photos" on photos;
-create policy "members insert photos" on photos for insert with check (is_member());
+drop policy if exists "insert photos" on photos;
+create policy "insert photos" on photos for insert
+  with check (is_member() or owns_submission(submission_id));
 drop policy if exists "members remove photos" on photos;
-create policy "members remove photos" on photos for update using (is_member()) with check (is_member());
+drop policy if exists "remove photos" on photos;
+create policy "remove photos" on photos for update
+  using (is_member() or owns_submission(submission_id)) with check (is_member() or owns_submission(submission_id));
+
 drop policy if exists "admins delete photos" on photos;
 create policy "admins delete photos" on photos for delete using (is_admin());
 
 drop policy if exists "members read records" on records;
-create policy "members read records" on records for select using (is_member());
+drop policy if exists "read records" on records;
+create policy "read records" on records for select
+  using (is_member() or owns_submission(submission_id));
 drop policy if exists "members correct records" on records;
-create policy "members correct records" on records for update using (is_member()) with check (is_member());
+drop policy if exists "correct records" on records;
+create policy "correct records" on records for update
+  using (is_member() or owns_submission(submission_id)) with check (is_member() or owns_submission(submission_id));
+
 drop policy if exists "admins delete records" on records;
 create policy "admins delete records" on records for delete using (is_admin());
 
@@ -135,21 +170,20 @@ values ('register-photos', 'register-photos', false, 10485760,
 on conflict (id) do nothing;
 
 drop policy if exists "members upload register photos" on storage.objects;
-create policy "members upload register photos" on storage.objects for insert
-  with check (bucket_id = 'register-photos' and is_member());
+drop policy if exists "upload register photos" on storage.objects;
+create policy "upload register photos" on storage.objects for insert
+  with check (bucket_id = 'register-photos' and (is_member() or owns_photo_path(name)));
 drop policy if exists "members view register photos" on storage.objects;
-create policy "members view register photos" on storage.objects for select
-  using (bucket_id = 'register-photos' and is_member());
+drop policy if exists "view register photos" on storage.objects;
+create policy "view register photos" on storage.objects for select
+  using (bucket_id = 'register-photos' and (is_member() or owns_photo_path(name)));
 drop policy if exists "admins delete register photos" on storage.objects;
 create policy "admins delete register photos" on storage.objects for delete
   using (bucket_id = 'register-photos' and is_admin());
 
 -- ─── ADDING USERS ──────────────────────────────────────────
+-- CMs and MBKs need no account. For each TEAM member:
 -- 1. Authentication → Users → Add user → Create new user
 --    (email + password, tick "Auto Confirm User").
---    For the pilot: one shared CM account (e.g. cm@<your-domain>) and one
---    account per team member.
--- 2. Then give each user a role (copy their User UID from the Users list):
---    insert into profiles (id, name, role) values
---      ('<uid of shared CM account>', 'CM (shared)', 'cm'),
---      ('<uid of team member>', 'Your name', 'admin');
+-- 2. Give them a role (copy their User UID from the Users list):
+--    insert into profiles (id, name, role) values ('<uid>', 'Their name', 'admin');

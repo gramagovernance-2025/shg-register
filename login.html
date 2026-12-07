@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>लॉग इन — समूह रजिस्टर</title>
+  <title>टीम लॉग इन — समूह रजिस्टर</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -12,17 +12,18 @@
     <nav><button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button></nav>
   </header>
   <main>
-    <h1><span class="l-hi">लॉग इन</span><span class="l-en">Log in</span></h1>
+    <h1><span class="l-hi">टीम लॉग इन</span><span class="l-en">Team login</span></h1>
+    <p class="hint"><span class="l-hi">CM और MBK को लॉग इन की ज़रूरत नहीं — सीधे ऐप खोलें।</span><span class="l-en">CMs and MBKs do not need to log in — just open the app.</span></p>
     <form id="login-form" class="card">
-      <label id="email-label" hidden><span class="l-hi">ईमेल</span><span class="l-en">Email</span>
-        <input id="email" type="email" autocomplete="username">
+      <label><span class="l-hi">ईमेल</span><span class="l-en">Email</span>
+        <input id="email" type="email" autocomplete="username" required autofocus>
       </label>
       <label><span class="l-hi">पासवर्ड</span><span class="l-en">Password</span>
-        <input id="password" type="password" autocomplete="current-password" required autofocus>
+        <input id="password" type="password" autocomplete="current-password" required>
       </label>
       <p id="error" class="error"></p>
       <button id="btn" class="primary" type="submit"><span class="l-hi">आगे बढ़ें</span><span class="l-en">Continue</span></button>
-      <p class="small-link"><a href="#" id="staff-toggle"><span class="l-hi">टीम लॉग इन</span><span class="l-en">Team login</span></a></p>
+      <p class="small-link"><a href="index.html"><span class="l-hi">← लॉग इन के बिना ऐप खोलें</span><span class="l-en">← Open the app without logging in</span></a></p>
     </form>
   </main>
 
@@ -30,19 +31,12 @@
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
-  const emailLabel = document.getElementById('email-label');
   const errorEl = document.getElementById('error');
   if (qs('error') === 'noprofile') errorEl.innerHTML = T('यह खाता अभी तैयार नहीं है — टीम से संपर्क करें।', 'This account is not set up yet — contact the team.');
 
-  document.getElementById('staff-toggle').onclick = (e) => {
-    e.preventDefault();
-    emailLabel.hidden = !emailLabel.hidden;
-    document.getElementById('email').required = !emailLabel.hidden;
-  };
-
-  // Already logged in? Go straight in.
+  // Already logged in as team? Go straight in. (Phones have an anonymous session: stay here.)
   sb.auth.getSession().then(({ data: { session } }) => {
-    if (session && qs('error') !== 'noprofile') location.href = qs('next') || 'index.html';
+    if (session && !session.user.is_anonymous && qs('error') !== 'noprofile') location.href = qs('next') || 'index.html';
   });
 
   document.getElementById('login-form').onsubmit = async (e) => {
@@ -50,7 +44,7 @@
     const btn = document.getElementById('btn');
     btn.disabled = true;
     errorEl.textContent = '';
-    const email = emailLabel.hidden ? CM_LOGIN_EMAIL : document.getElementById('email').value.trim();
+    const email = document.getElementById('email').value.trim();
     const { error } = await sb.auth.signInWithPassword({ email, password: document.getElementById('password').value });
     btn.disabled = false;
     if (error) {

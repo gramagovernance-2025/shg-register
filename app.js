@@ -27,24 +27,47 @@ function esc(v) {
 
 function qs(name) { return new URLSearchParams(location.search).get(name); }
 
-// Send to the login page unless logged in with a set-up account. Returns {user, role}.
-async function requireLogin() {
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) {
+// CMs and MBKs use the app without a password: each phone is signed in
+// automatically as an anonymous user, and the database only shows it the
+// meetings it sent. The team logs in (login.html) and sees everything.
+// requireLogin({ team: true }) is for team-only pages. Returns {user, role}
+// where role is 'admin' / 'cm' (team accounts) or 'guest' (a phone).
+async function requireLogin({ team = false } = {}) {
+  const toLogin = () => {
     location.href = 'login.html?next=' + encodeURIComponent(location.pathname.split('/').pop() + location.search);
     return new Promise(() => {});  // stop the page while redirecting
+  };
+  let { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    if (team) return toLogin();
+    const { data, error } = await sb.auth.signInAnonymously();
+    if (error) {
+      document.querySelector('main').innerHTML = `<p class="error">${T('ऐप शुरू नहीं हो पाया — इंटरनेट जाँचें और पेज फिर से खोलें।',
+        'Could not start the app — check the internet and reload the page.')}<br><small>${esc(error.message)}</small></p>`;
+      return new Promise(() => {});
+    }
+    session = data.session;
   }
-  const { data: profile } = await sb.from('profiles').select('role, name').eq('id', session.user.id).maybeSingle();
-  if (!profile) {
-    await sb.auth.signOut();
-    location.href = 'login.html?error=noprofile';
-    return new Promise(() => {});
+  let role = 'guest';
+  if (!session.user.is_anonymous) {
+    const { data: profile } = await sb.from('profiles').select('role, name').eq('id', session.user.id).maybeSingle();
+    if (!profile) {
+      await sb.auth.signOut();
+      location.href = 'login.html?error=noprofile';
+      return new Promise(() => {});
+    }
+    role = profile.role;
+  } else if (team) {
+    return toLogin();
   }
+  document.body.classList.toggle('is-team', role !== 'guest');
   const nav = document.getElementById('nav');
   if (nav) nav.hidden = false;
-  return { user: session.user, role: profile.role };
+  return { user: session.user, role };
 }
 
+// Team only. The phone then starts a fresh anonymous session, so a team
+// member should log out only on their own phone.
 async function logout() {
   await sb.auth.signOut();
   location.href = 'login.html';
