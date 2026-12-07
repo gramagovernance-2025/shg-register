@@ -125,3 +125,25 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 
 /* Phones (no login) vs team login */
 body:not(.is-team) .team-only, body.is-team .guest-only { display: none !important; }
+
+/* SHG / CLF */
+.level-choice { display: flex; gap: 8px; margin: 0 0 8px; }
+.level-choice .level { flex: 1; padding: 10px; border-radius: 10px; border: 2px solid #2f5d50; background: #fff; color: #2f5d50; font-weight: 700; font-size: 1em; }
+.level-choice .level.active { background: #2f5d50; color: #fff; }
+body.level-clf .shg-only, body:not(.level-clf) .clf-only { display: none !important; }
+.tag.level-shg, .tag.level-clf { display: inline-block; font-size: .75em; font-weight: 700; padding: 1px 7px; border-radius: 8px; vertical-align: middle; }
+.tag.level-shg { background: #e8f1ee; color: #2f5d50; }
+.tag.level-clf { background: #ede7f6; color: #4a2f80; }
+.hint.tip { color: #4a2f80; font-weight: 600; }
+/* Wide CLF loan table: VO name stays visible while scrolling sideways */
+table.loan th:first-child, table.loan td:first-child { position: sticky; left: 0; background: #fff; z-index: 1; box-shadow: 2px 0 0 #e3e6eb; }
+table.loan tr.mismatch td:first-child { background: #fde2e2; }
+table.loan tr.sum-row td { font-weight: 700; border-top: 2px solid #2f5d50; }
+table.loan input.num { width: 6.5em; }
+.vo-list-box { border: 2px solid #4a2f80; background: #f7f3fc; }
+.vo-list-box h2 { color: #4a2f80; }
+.count-line { font-weight: 600; }
+table.loan td:first-child { white-space: nowrap; }
+table.loan td:first-child input.tiny { width: 3em; min-width: 0; display: inline-block; }
+table.loan td:first-child input.name { width: 8em; min-width: 0; display: inline-block; }
+#level-filter { width: auto; }

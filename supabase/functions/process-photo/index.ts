@@ -1,5 +1,8 @@
-// Reads one uploaded SHG register photo with Claude and saves the extracted
-// meeting records (attendance table and/or meeting minutes incl. loans).
+// Reads one uploaded register photo with Claude and saves the extracted records.
+// SHG meetings: attendance table and/or meeting minutes (incl. loans).
+// CLF meetings: VO attendance, minutes/agenda, loan repayments from VOs. A CLF's
+// VO list is drafted from its first attendance pages, confirmed once by the MBK,
+// and then used to name the rows of every loan page.
 //
 // Called by the website right after a photo is uploaded (and by "Retry").
 // It answers immediately (202) and keeps working in the background, so the
@@ -15,6 +18,10 @@ import {
   ATTENDANCE_PROMPT, ATTENDANCE_SCHEMA, CLASSIFY_PROMPT, CLASSIFY_SCHEMA,
   computeFlags, MINUTES_PROMPT, MINUTES_SCHEMA,
 } from "./prompts.ts";
+import {
+  CLF_ATTENDANCE_PROMPT, CLF_ATTENDANCE_SCHEMA, CLF_CLASSIFY_PROMPT, CLF_CLASSIFY_SCHEMA,
+  CLF_LOAN_SCHEMA, CLF_MINUTES_PROMPT, CLF_MINUTES_SCHEMA, clfFlags, loanPrompt, type Vo,
+} from "./prompts_clf.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -33,10 +40,19 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-const EXTRACT: Record<string, { prompt: string; schema: Record<string, unknown> }> = {
+type Extract = Record<string, { prompt: string; schema: Record<string, unknown> }>;
+const EXTRACT_SHG: Extract = {
   meeting_attendance_table: { prompt: ATTENDANCE_PROMPT, schema: ATTENDANCE_SCHEMA },
   meeting_minutes: { prompt: MINUTES_PROMPT, schema: MINUTES_SCHEMA },
 };
+function extractClf(voList: Vo[] | null): Extract {
+  return {
+    clf_attendance: { prompt: CLF_ATTENDANCE_PROMPT, schema: CLF_ATTENDANCE_SCHEMA },
+    clf_minutes: { prompt: CLF_MINUTES_PROMPT, schema: CLF_MINUTES_SCHEMA },
+    clf_loan_repayment: { prompt: loanPrompt(voList), schema: CLF_LOAN_SCHEMA },
+  };
+}
+const flagsFor = (type: string, data: unknown) => type.startsWith("clf_") ? clfFlags(type, data) : computeFlags(type, data);
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -88,9 +104,19 @@ function friendlyError(err: unknown): string {
 }
 
 // deno-lint-ignore no-explicit-any
-async function processPhoto(admin: any, photo: any) {
+async function processPhoto(admin: any, photo: any, meeting: { level?: string; clf_id?: string | null }) {
   const usage: Usage = { input: 0, output: 0 };
   try {
+    // CLF meeting: use the CLF prompts, and the CLF's VO list once it is confirmed.
+    const isClf = meeting.level === "clf";
+    let clf: { id: string; vo_list: Vo[]; vo_list_confirmed: boolean } | null = null;
+    if (isClf && meeting.clf_id) {
+      const { data } = await admin.from("clfs").select("id, vo_list, vo_list_confirmed").eq("id", meeting.clf_id).maybeSingle();
+      clf = data;
+    }
+    const confirmedList = clf?.vo_list_confirmed && clf.vo_list?.length ? clf.vo_list : null;
+    const EXTRACT = isClf ? extractClf(confirmedList) : EXTRACT_SHG;
+
     const { data: blob, error: dlErr } = await admin.storage.from(BUCKET).download(photo.storage_path);
     if (dlErr || !blob) throw new Error("Could not open the photo in storage");
     const image = {
@@ -101,7 +127,9 @@ async function processPhoto(admin: any, photo: any) {
     const client = new Anthropic({ maxRetries: 4 });  // reads ANTHROPIC_API_KEY
 
     // 1. What is on this photo? (a two-page spread may hold minutes + attendance)
-    const seen = await askClaude(client, image, CLASSIFY_PROMPT, CLASSIFY_SCHEMA, usage);
+    const seen = isClf
+      ? await askClaude(client, image, CLF_CLASSIFY_PROMPT, CLF_CLASSIFY_SCHEMA, usage)
+      : await askClaude(client, image, CLASSIFY_PROMPT, CLASSIFY_SCHEMA, usage);
     // deno-lint-ignore no-explicit-any
     const pages = (seen.pages as any[]) ?? [];
     const types = [...new Set(pages.map((p) => p.type))].filter((t) => t in EXTRACT);
@@ -125,6 +153,30 @@ async function processPhoto(admin: any, photo: any) {
         .then((data) => ({ type: t, data }))),
     );
 
+    // CLF: loan rows take their VO names from the confirmed list (by serial number);
+    // attendance pages add to the CLF's draft list until the MBK confirms it.
+    for (const r of extracted) {
+      // deno-lint-ignore no-explicit-any
+      const d = r.data as any;
+      if (r.type === "clf_loan_repayment") {
+        d.vo_list_used = !!confirmedList;
+        for (const row of confirmedList ? d.rows ?? [] : []) {
+          const vo = confirmedList!.find((v) => v.serial === row.serial);
+          if (vo) { row.vo_name_hi = vo.name_hi; if (vo.name) row.vo_name = vo.name; }
+        }
+      }
+      if (r.type === "clf_attendance" && clf && !clf.vo_list_confirmed) {
+        // deno-lint-ignore no-explicit-any
+        const items = (d.vos ?? []).filter((v: any) => v.serial > 0 && v.vo_name_hi)
+          // deno-lint-ignore no-explicit-any
+          .map((v: any) => ({ serial: v.serial, name_hi: v.vo_name_hi, name: v.vo_name, village_hi: v.village_hi }));
+        if (items.length) {
+          const { error } = await admin.rpc("merge_vo_list", { p_clf: clf.id, p_items: items });
+          if (error) console.error("merge_vo_list", error);
+        }
+      }
+    }
+
     if (extracted.length) {
       const { error } = await admin.from("records").insert(extracted.map((r) => ({
         photo_id: photo.id,
@@ -132,7 +184,7 @@ async function processPhoto(admin: any, photo: any) {
         type: r.type,
         original: r.data,
         data: r.data,
-        flags: computeFlags(r.type, r.data),
+        flags: flagsFor(r.type, r.data),
       })));
       if (error) throw new Error("Could not save results: " + error.message);
     }
@@ -169,9 +221,10 @@ Deno.serve(async (req) => {
     if (!photoId) return json({ error: "photoId is required" }, 400);
 
     const { data: photo } = await admin.from("photos")
-      .select("*, submissions!inner(created_by)").eq("id", photoId).single();
+      .select("*, submissions!inner(created_by, level, clf_id)").eq("id", photoId).single();
     if (!photo) return json({ error: "Photo not found" }, 404);
-    const owner = photo.submissions?.created_by;
+    const meeting = photo.submissions ?? {};
+    const owner = meeting.created_by;
     delete photo.submissions;   // keep `photo` a plain photos row
     if (!profile) {
       if (owner !== user.id) return json({ error: "Not authorized" }, 403);
@@ -199,7 +252,7 @@ Deno.serve(async (req) => {
       status: "processing", error: null, started_at: new Date().toISOString(), processed_at: null,
     }).eq("id", photo.id);
 
-    EdgeRuntime.waitUntil(processPhoto(admin, photo));
+    EdgeRuntime.waitUntil(processPhoto(admin, photo, meeting));
     return json({ status: "processing" }, 202);
   } catch (err) {
     console.error(err);

@@ -101,8 +101,54 @@ function computeFlags(type, data) {
     const f = data.financial_summary || {};
     const o = f.opening_savings, t = f.today_collection, c = f.closing_balance;
     if (isNum(o) && isNum(t) && isNum(c) && o + t !== c) flags.push(`financial: ${o}+${t}=${o + t} ≠ closing ${c}`);
+  } else if (type === 'clf_loan_repayment') {
+    return clfLoanFlags(data).map(([, en]) => en);   // stored in English, like the server
   }
   return flags;
+}
+
+// ─── CLF meetings ───
+// Loan-repayment columns: [key, Hindi, English]. Their sum should equal the row total.
+const CLF_LOAN_COLS = [
+  ['ldp', 'LDP', 'LDP'], ['vo_savings', 'VO बचत', 'VO savings'],
+  ['icf_principal', 'ICF मूलधन', 'ICF principal'], ['icf_interest', 'ICF ब्याज', 'ICF interest'],
+  ['general_principal', 'सामान्य ऋण मूलधन', 'General loan principal'], ['general_interest', 'सामान्य ऋण ब्याज', 'General loan interest'],
+  ['pmfme_principal', 'PMFME मूलधन', 'PMFME principal'], ['pmfme_interest', 'PMFME ब्याज', 'PMFME interest'],
+  ['bk_contribution', 'BK अंशदान', 'BK contribution'], ['vrf', 'VRF', 'VRF'], ['penalty', 'दण्ड', 'Penalty'],
+];
+const RECORD_TITLES = {
+  meeting_attendance_table: ['उपस्थिति और बचत', 'Attendance &amp; savings'],
+  meeting_minutes: ['बैठक कार्यवाही', 'Meeting minutes'],
+  clf_attendance: ['VO उपस्थिति', 'VO attendance'],
+  clf_minutes: ['कार्यवाही / एजेंडा', 'Minutes / agenda'],
+  clf_loan_repayment: ['ऋण वापसी (VO से प्राप्त)', 'Loan repayments from VOs'],
+};
+const isClf = s => s && s.level === 'clf';
+const groupName = s => (isClf(s) ? s.clf_name : s.shg_name) || '';
+const levelTag = s => `<span class="tag level-${isClf(s) ? 'clf' : 'shg'}">${isClf(s) ? 'CLF' : T('समूह', 'SHG')}</span>`;
+const round2 = x => Math.round(x * 100) / 100;
+const loanRowSum = r => round2(CLF_LOAN_COLS.map(([k]) => r[k]).filter(isNum).reduce((a, b) => a + b, 0));
+// Does a loan row's total differ from the sum of its parts? (blank rows don't count)
+const loanRowBad = r => isNum(r.total) && (r.total !== 0 || loanRowSum(r) !== 0) && Math.abs(loanRowSum(r) - r.total) >= 0.01;
+
+// Loan page checks as [[hindi, english], ...]
+function clfLoanFlags(d) {
+  const out = [], rows = d.rows || [], tot = d.totals_row || {};
+  for (const r of rows) {
+    if (loanRowBad(r)) {
+      const who = `${r.serial ?? '?'} ${r.vo_name_hi || r.vo_name || ''}`;
+      out.push([`पंक्ति ${who}: जोड़ ${loanRowSum(r)}, पर कुल ${r.total} लिखा है`,
+                `Row ${r.serial ?? '?'} ${r.vo_name || r.vo_name_hi || ''}: parts add to ${loanRowSum(r)}, total says ${r.total}`]);
+    }
+  }
+  for (const [k, hi, en] of [...CLF_LOAN_COLS, ['total', 'कुल', 'Total']]) {
+    const sum = round2(rows.map(r => r[k]).filter(isNum).reduce((a, b) => a + b, 0));
+    if (isNum(tot[k]) && tot[k] !== 0 && Math.abs(sum - tot[k]) >= 0.01) {
+      out.push([`कॉलम "${hi}": पंक्तियों का जोड़ ${sum}, पर नीचे ${tot[k]} लिखा है`,
+                `Column "${en}": rows add to ${sum}, totals row says ${tot[k]}`]);
+    }
+  }
+  return out;
 }
 
 // Order-insensitive comparison of two JSON values.
@@ -186,6 +232,8 @@ function flagTexts(type, data) {
     if (isNum(o) && isNum(t) && isNum(c) && o + t !== c) {
       out.push([`बचत: ${o} + ${t} = ${o + t}, पर कुल ${c} लिखा है`, `Savings: ${o} + ${t} = ${o + t}, but closing says ${c}`]);
     }
+  } else if (type === 'clf_loan_repayment') {
+    return clfLoanFlags(data);
   }
   return out;
 }

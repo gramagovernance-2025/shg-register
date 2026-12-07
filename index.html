@@ -19,6 +19,12 @@
     </nav>
   </header>
   <main>
+    <div class="level-choice">
+      <button type="button" id="level-shg" class="level" onclick="setLevel('shg')">
+        <span class="l-hi">समूह बैठक</span><span class="l-en">SHG meeting</span></button>
+      <button type="button" id="level-clf" class="level" onclick="setLevel('clf')">
+        <span class="l-hi">CLF बैठक</span><span class="l-en">CLF meeting</span></button>
+    </div>
     <div class="mode-choice">
       <button type="button" id="mode-new" class="mode active" onclick="setMode('new')">
         <span class="l-hi">नई बैठक</span><span class="l-en">New meeting</span></button>
@@ -29,14 +35,21 @@
     <form id="submit-form" class="card">
       <!-- New meeting: details -->
       <fieldset id="details" class="plain">
-        <label><span class="l-hi">आपका नाम (CM)</span><span class="l-en">Your name (CM)</span>
+        <label><span class="l-hi">आपका नाम</span><span class="l-en">Your name</span>
+          <span class="shg-only">(CM)</span><span class="clf-only">(MBK)</span>
           <input name="cm_name" required>
         </label>
-        <label><span class="l-hi">ग्राम संगठन (VO)</span><span class="l-en">VO name</span>
+        <label class="shg-only"><span class="l-hi">ग्राम संगठन (VO)</span><span class="l-en">VO name</span>
           <input name="vo_name">
         </label>
-        <label><span class="l-hi">समूह का नाम</span><span class="l-en">Samooh name</span>
+        <label class="shg-only"><span class="l-hi">समूह का नाम</span><span class="l-en">Samooh name</span>
           <input name="shg_name" required>
+        </label>
+        <label class="clf-only"><span class="l-hi">CLF का नाम</span><span class="l-en">CLF name</span>
+          <select id="clf-select" name="clf_id" onchange="showNewClf()"></select>
+        </label>
+        <label class="clf-only" id="clf-new-label" hidden><span class="l-hi">नए CLF का नाम</span><span class="l-en">New CLF name</span>
+          <input id="clf-new" name="clf_new">
         </label>
         <div class="row2">
           <label><span class="l-hi">बैठक की तारीख</span><span class="l-en">Meeting date</span>
@@ -59,6 +72,8 @@
       <h2><span class="l-hi">रजिस्टर की फोटो</span><span class="l-en">Register photos</span></h2>
       <p class="hint"><span class="l-hi">पूरा पेज दिखे · पेज सपाट हो · अच्छी रोशनी · फोन स्थिर रखें</span>
         <span class="l-en">Whole page in frame · flat · good light · hold steady</span></p>
+      <p class="hint clf-only tip"><span class="l-hi">लोन रजिस्टर: दोनों पेज एक ही फोटो में लें (VO के नाम बाएँ पेज पर होते हैं)</span>
+        <span class="l-en">Loan register: take both pages in one photo (VO names are on the left page)</span></p>
 
       <div class="photo-buttons">
         <label class="button">📷 <span class="l-hi">फोटो लें</span><span class="l-en">Take photo</span>
@@ -86,7 +101,36 @@
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
-let mode = 'new', pickedId = null, mine = [];
+let mode = 'new', pickedId = null, mine = [], clfs = [];
+let level = localStorage.getItem('level') === 'clf' ? 'clf' : 'shg';
+
+// SHG or CLF meeting (remembered on this phone)
+function setLevel(l) {
+  level = l;
+  localStorage.setItem('level', l);
+  document.body.classList.toggle('level-clf', l === 'clf');
+  document.getElementById('level-shg').classList.toggle('active', l === 'shg');
+  document.getElementById('level-clf').classList.toggle('active', l === 'clf');
+  const f = document.getElementById('submit-form');
+  f.elements.shg_name.required = l === 'shg';
+  showNewClf();
+  if (mode === 'add') { pickedId = null; renderPick(); }
+}
+function renderClfs() {
+  const sel = document.getElementById('clf-select');
+  const last = localStorage.getItem('last_clf');
+  sel.innerHTML = `<option value="">${LT('— CLF चुनें —', '— choose CLF —')}</option>` +
+    clfs.map(c => `<option value="${c.id}"${c.id === last ? ' selected' : ''}>${esc(c.name)}</option>`).join('') +
+    `<option value="new">➕ ${LT('नया CLF', 'New CLF')}</option>`;
+  showNewClf();
+}
+function showNewClf() {
+  const sel = document.getElementById('clf-select');
+  const isNew = sel.value === 'new';
+  document.getElementById('clf-new-label').hidden = !isNew;
+  sel.required = level === 'clf' && !document.getElementById('details').disabled;
+  document.getElementById('clf-new').required = level === 'clf' && isNew;
+}
 
 function setMode(m) {
   mode = m;
@@ -94,23 +138,25 @@ function setMode(m) {
   document.getElementById('mode-add').classList.toggle('active', m === 'add');
   // A disabled fieldset is skipped by the browser's "required" check.
   document.getElementById('details').hidden = document.getElementById('details').disabled = m !== 'new';
+  showNewClf();
   document.getElementById('pick').hidden = document.getElementById('pick').disabled = m !== 'add';
   document.getElementById('notes-label').hidden = m !== 'new';
   if (m === 'add') renderPick();
 }
 
-const meetingLine = s => `${esc(s.shg_name)} · ${fmtDate(s.meeting_date)}${s.meeting_number ? ' · #' + esc(s.meeting_number) : ''}`;
+const meetingLine = s => `${levelTag(s)} ${esc(groupName(s))} · ${fmtDate(s.meeting_date)}${s.meeting_number ? ' · #' + esc(s.meeting_number) : ''}`;
 const photoCount = s => (s.photos || []).filter(p => !p.removed_at).length;
 
 function renderPick() {
   const q = document.getElementById('pick-search').value.trim().toLowerCase();
-  const list = mine.filter(s => !q || [s.shg_name, s.cm_name, s.vo_name, s.meeting_number, fmtDate(s.meeting_date)]
+  const list = mine.filter(s => (isClf(s) ? 'clf' : 'shg') === level)
+    .filter(s => !q || [groupName(s), s.cm_name, s.vo_name, s.meeting_number, fmtDate(s.meeting_date)]
     .some(v => String(v || '').toLowerCase().includes(q)));
   document.getElementById('pick-list').innerHTML = list.length ? list.map(s => `
     <label class="pick-item${s.id === pickedId ? ' picked' : ''}">
       <input type="radio" name="pick" value="${s.id}"${s.id === pickedId ? ' checked' : ''} onchange="pickedId=this.value; renderPick()">
       <span><strong>${meetingLine(s)}</strong><br>
-        <small>CM: ${esc(s.cm_name)} · ${photoCount(s)} ${T('फोटो', 'photos')} · ${T('भेजा', 'sent')} ${fmtTime(s.created_at)}</small></span>
+        <small>${isClf(s) ? 'MBK' : 'CM'}: ${esc(s.cm_name)} · ${photoCount(s)} ${T('फोटो', 'photos')} · ${T('भेजा', 'sent')} ${fmtTime(s.created_at)}</small></span>
     </label>`).join('')
     : `<p class="hint">${mine.length ? T('कोई बैठक नहीं मिली।', 'No meeting matches.')
                                      : T('इस फोन से अभी कोई बैठक नहीं भेजी गई।', 'No meetings have been sent from this phone yet.')}</p>`;
@@ -171,11 +217,19 @@ function renderPick() {
         const f = Object.fromEntries(new FormData(form).entries());
         localStorage.setItem('last_details', JSON.stringify({ cm_name: f.cm_name, vo_name: f.vo_name, shg_name: f.shg_name }));
         status.innerHTML = T('सहेज रहे हैं…', 'Saving…');
-        const { data, error } = await sb.from('submissions').insert({
-          cm_name: f.cm_name.trim(), vo_name: f.vo_name.trim() || null, shg_name: f.shg_name.trim(),
+        const row = {
+          level, cm_name: f.cm_name.trim(),
           meeting_date: f.meeting_date || null, meeting_number: f.meeting_number.trim() || null,
           notes: f.notes.trim() || null,
-        }).select('id').single();
+        };
+        if (level === 'clf') {
+          const clf = await chosenClf(f);
+          Object.assign(row, { clf_id: clf.id, clf_name: clf.name });
+          localStorage.setItem('last_clf', clf.id);
+        } else {
+          Object.assign(row, { vo_name: f.vo_name.trim() || null, shg_name: f.shg_name.trim() });
+        }
+        const { data, error } = await sb.from('submissions').insert(row).select('id').single();
         if (error) throw error;
         submissionId = data.id;
         rememberMeeting(submissionId);
@@ -200,11 +254,30 @@ function renderPick() {
     }
   });
 
+  // The chosen CLF, or a new one (if someone already added the same name, use theirs).
+  async function chosenClf(f) {
+    if (f.clf_id !== 'new') return clfs.find(c => c.id === f.clf_id);
+    const name = f.clf_new.trim().replace(/\s+/g, ' ');
+    const found = clfs.find(c => c.name.toLowerCase() === name.toLowerCase());
+    if (found) return found;
+    const { data, error } = await sb.from('clfs').insert({ name }).select('id, name').single();
+    if (!error) { clfs.push(data); return data; }
+    const { data: existing } = await sb.from('clfs').select('id, name').eq('name', name).maybeSingle();
+    if (existing) return existing;
+    throw error;
+  }
+
+  // CLFs (for the CLF name list)
+  const { data: clfRows } = await sb.from('clfs').select('id, name').order('name');
+  clfs = clfRows || [];
+  renderClfs();
+  setLevel(level);
+
   // Meetings sent from this phone: used for "add to an earlier meeting" and the Recent list.
   const ids = myMeetings();
   if (ids.length) {
     const { data } = await sb.from('submissions')
-      .select('id, cm_name, vo_name, shg_name, meeting_date, meeting_number, created_at, photos(id, removed_at)')
+      .select('id, level, cm_name, vo_name, shg_name, clf_name, meeting_date, meeting_number, created_at, photos(id, removed_at)')
       .in('id', ids.slice(0, 300));
     mine = (data || []).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   }

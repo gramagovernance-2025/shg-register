@@ -21,6 +21,12 @@
   <main>
     <h1><span class="l-hi">सभी बैठकें</span><span class="l-en">All submissions</span></h1>
     <div id="totals" class="totals"></div>
+    <p class="filter-line">
+      <label><span class="l-hi">दिखाएँ:</span><span class="l-en">Show:</span>
+        <select id="level-filter" onchange="render()">
+          <option value="all">सभी / All</option><option value="shg">समूह / SHG</option><option value="clf">CLF</option>
+        </select></label>
+    </p>
     <p class="downloads">
       <span class="l-hi">CSV डाउनलोड:</span><span class="l-en">Download CSV:</span>
       <select id="csv-lang" title="Language of names and text in the file">
@@ -31,6 +37,11 @@
       <button class="button" onclick="exportCsv('attendance')"><span class="l-hi">उपस्थिति</span><span class="l-en">Attendance</span></button>
       <button class="button" onclick="exportCsv('minutes')"><span class="l-hi">कार्यवाही</span><span class="l-en">Minutes</span></button>
       <button class="button" onclick="exportCsv('loans')"><span class="l-hi">ऋण</span><span class="l-en">Loans</span></button>
+      <br><span class="l-hi">CLF:</span><span class="l-en">CLF:</span>
+      <button class="button" onclick="exportCsv('clf_attendance')"><span class="l-hi">VO उपस्थिति</span><span class="l-en">VO attendance</span></button>
+      <button class="button" onclick="exportCsv('clf_staff')"><span class="l-hi">स्टाफ</span><span class="l-en">Staff</span></button>
+      <button class="button" onclick="exportCsv('clf_agenda')"><span class="l-hi">एजेंडा</span><span class="l-en">Agenda</span></button>
+      <button class="button" onclick="exportCsv('clf_loans')"><span class="l-hi">ऋण वापसी</span><span class="l-en">Loan repayments</span></button>
     </p>
     <div class="table-wrap">
       <table class="list-table">
@@ -40,6 +51,7 @@
         <tbody id="rows"><tr><td colspan="10" class="loading"><span class="l-hi">लोड हो रहा है…</span><span class="l-en">Loading…</span></td></tr></tbody>
       </table>
     </div>
+    <section id="clf-lists"></section>
   </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
@@ -51,7 +63,7 @@ const PRICES = {
   'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.10, 0.50],
 };
 
-let subs = [], photos = [], records = [];
+let subs = [], photos = [], records = [], clfs = [];
 
 // Supabase returns at most 1000 rows per request; fetch in pages.
 async function fetchAll(table, columns) {
@@ -67,12 +79,39 @@ async function fetchAll(table, columns) {
 // Read-only view of one record, in both languages (the toggle shows one)
 const nv = v => (v === null || v === undefined || v === '' ? '—' : esc(v));
 const both = (hi, en) => T(nv(hi || en), nv(en || hi));
+function viewClf(r, d) {
+  if (r.type === 'clf_attendance') {
+    const vos = d.vos || [], staff = d.staff || [];
+    return `<p>${T('उपस्थित', 'Present')}: ${vos.filter(v => v.present === 'P').length} · ${T('अनुपस्थित', 'Absent')}: ${vos.filter(v => v.present === 'A').length}</p>
+      <div class="table-wrap"><table class="view">
+      <thead><tr><th>#</th><th>VO</th><th>${T('गाँव', 'Village')}</th><th>P/A</th><th>${T('अध्यक्ष', 'President')}</th><th>${T('सचिव', 'Secretary')}</th><th>${T('अन्य', 'Others')}</th></tr></thead>
+      <tbody>${vos.map(v => `<tr><td>${nv(v.serial)}</td><td>${both(v.vo_name_hi, v.vo_name)}</td><td>${both(v.village_hi, v.village)}</td><td>${nv(v.present)}</td>
+        <td>${both(v.president_hi, v.president)}</td><td>${both(v.secretary_hi, v.secretary)}</td><td>${both(v.others_hi, v.others)}</td></tr>`).join('')}</tbody></table></div>
+      ${staff.length ? `<p>${T('स्टाफ', 'Staff')}: ${staff.map(m => `${esc(m.name)} (${esc(m.designation)})`).join(', ')}</p>` : ''}`;
+  }
+  if (r.type === 'clf_minutes') {
+    const list = items => items.length ? '<ol>' + items.map(x => `<li>${esc(x)}</li>`).join('') + '</ol>' : '—';
+    const hiItems = d.agenda_items_hi || [], enItems = d.agenda_items || [];
+    return `<p>${T('कोरम पूरा', 'Quorum complete')}: ${d.quorum_complete === true ? '✓' : d.quorum_complete === false ? '✗' : '—'} ·
+      ${T('अध्यक्षता', 'Chaired by')}: ${both(d.chaired_by_hi, d.chaired_by)}</p>
+      ${T(list(hiItems.length ? hiItems : enItems), list(enItems.length ? enItems : hiItems))}`;
+  }
+  const cols = [...CLF_LOAN_COLS, ['total', 'कुल', 'Total']], tot = d.totals_row || {};
+  return `<p>${T('अवधि', 'Period')}: ${both(d.period_hi, d.period)}</p>
+    <div class="table-wrap"><table class="view loan">
+    <thead><tr><th>VO</th>${cols.map(([, hi, en]) => `<th>${T(hi, en)}</th>`).join('')}<th>${T('तारीख', 'Date')}</th></tr></thead>
+    <tbody>${(d.rows || []).map(x => `<tr class="${loanRowBad(x) ? 'mismatch' : ''}"><td>${nv(x.serial)} ${both(x.vo_name_hi, x.vo_name)}</td>
+      ${cols.map(([k]) => `<td>${nv(x[k] || '')}</td>`).join('')}<td>${nv(x.date)}</td></tr>`).join('')}
+      <tr class="sum-row"><td>${T('जोड़', 'Totals')}</td>${cols.map(([k]) => `<td>${nv(tot[k] || '')}</td>`).join('')}<td></td></tr></tbody></table></div>`;
+}
+
 function viewRecord(r) {
   const d = r.data || {};
-  const head = `<p><strong>${r.type === 'meeting_attendance_table' ? T('उपस्थिति और बचत', 'Attendance &amp; savings') : T('बैठक कार्यवाही', 'Meeting minutes')}</strong>
+  const head = `<p><strong>${T(...(RECORD_TITLES[r.type] || [r.type, r.type]))}</strong>
     · ${T('तारीख', 'Date')}: ${nv(d.meeting_date)}${d.meeting_number ? ' · #' + esc(d.meeting_number) : ''}
     ${r.edited ? ' · ' + T('CM ने सुधारा', 'corrected by CM') : ''}
     ${(r.flags || []).length ? `<br><span class="error">⚠ ${r.flags.map(esc).join('; ')}</span>` : ''}</p>`;
+  if (r.type.startsWith('clf_')) return head + viewClf(r, d);
   if (r.type === 'meeting_attendance_table') {
     return head + `<div class="table-wrap"><table class="view">
       <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>P/A</th><th>${T('पिछला', 'Prev')}</th><th>${T('आज', 'Today')}</th><th>${T('कुल', 'Total')}</th></tr></thead>
@@ -96,14 +135,16 @@ function viewRecord(r) {
 }
 
 function render() {
-  const cols = [['जमा किया', 'Submitted'], ['CM', 'CM'], ['VO', 'VO'], ['SHG', 'SHG'], ['बैठक', 'Meeting'],
+  const cols = [['जमा किया', 'Submitted'], ['CM / MBK', 'CM / MBK'], ['VO', 'VO'], ['समूह / CLF', 'SHG / CLF'], ['बैठक', 'Meeting'],
     ['फोटो', 'Photos'], ['पढ़े गए पेज', 'Pages read'], ['पुष्टि', 'Confirmed'], ['जाँचें', 'Flagged'], ['स्थिति', 'Status']];
   document.getElementById('head-row').innerHTML = cols.map(([hi, en]) => `<th>${T(hi, en)}</th>`).join('');
   const bySub = id => ({
     photos: photos.filter(p => p.submission_id === id),
     recs: records.filter(r => r.submission_id === id),
   });
-  document.getElementById('rows').innerHTML = subs.length ? subs.map(s => {
+  const lf = document.getElementById('level-filter').value;
+  const shown = subs.filter(s => lf === 'all' || (isClf(s) ? 'clf' : 'shg') === lf);
+  document.getElementById('rows').innerHTML = shown.length ? shown.map(s => {
     const { photos: ph, recs } = bySub(s.id);
     const pending = ph.filter(p => p.status === 'queued' || p.status === 'processing').length;
     const failed = ph.filter(p => p.status === 'error').length;
@@ -118,7 +159,7 @@ function render() {
       </details></td></tr>` : '';
     return `<tr>
       <td><a href="meeting.html?id=${s.id}">${fmtTime(s.created_at)}</a></td>
-      <td>${esc(s.cm_name)}</td><td>${esc(s.vo_name)}</td><td>${esc(s.shg_name)}</td>
+      <td>${esc(s.cm_name)}</td><td>${esc(s.vo_name)}</td><td>${levelTag(s)} ${esc(groupName(s))}</td>
       <td>${fmtDate(s.meeting_date)}${s.meeting_number ? ' #' + esc(s.meeting_number) : ''}</td>
       <td>${ph.length}</td><td>${recs.length}</td>
       <td>${confirmed.length} / ${recs.length}</td>
@@ -148,8 +189,8 @@ function base(r) {
   const p = photos.find(x => x.id === r.photo_id) || {};
   const d = r.data || {};
   return {
-    submission_id: r.submission_id, submitted_at: s.created_at, cm_name: s.cm_name, vo_name: s.vo_name,
-    shg_name: s.shg_name, form_meeting_date: s.meeting_date, form_meeting_number: s.meeting_number,
+    submission_id: r.submission_id, submitted_at: s.created_at, level: s.level || 'shg', cm_name: s.cm_name,
+    ...(isClf(s) ? { clf_name: s.clf_name } : { vo_name: s.vo_name, shg_name: s.shg_name }), form_meeting_date: s.meeting_date, form_meeting_number: s.meeting_number,
     photo_no: p.page_no, meeting_date: d.meeting_date, meeting_number: d.meeting_number,
     confirmed_by_cm: r.confirmed ? 'yes' : 'no', edited_by_cm: r.edited ? 'yes' : 'no',
     arithmetic_flags: (r.flags || []).join('; '),
@@ -190,9 +231,51 @@ function exportCsv(kind) {
       for (const ln of d.loan_transactions || []) out.push({ ...base(r),
         ...txt('member_name', ln.member_name, ln.member_name_hi),
         amount: ln.amount, lender: ln.lender, ...txt('loan_notes', ln.notes, ln.notes_hi) });
+    } else if (kind === 'clf_attendance' && r.type === 'clf_attendance') {
+      for (const v of d.vos || []) out.push({ ...base(r), vo_serial: v.serial, ...txt('vo_name', v.vo_name, v.vo_name_hi),
+        ...txt('village', v.village, v.village_hi), present: v.present, ...txt('president', v.president, v.president_hi),
+        ...txt('secretary', v.secretary, v.secretary_hi), ...txt('others', v.others, v.others_hi) });
+    } else if (kind === 'clf_staff' && r.type === 'clf_attendance') {
+      for (const m of d.staff || []) out.push({ ...base(r), serial: m.serial, name: m.name, designation: m.designation,
+        signed: m.signed ? 'yes' : 'no' });
+    } else if (kind === 'clf_agenda' && r.type === 'clf_minutes') {
+      out.push({ ...base(r), quorum_complete: d.quorum_complete === true ? 'yes' : d.quorum_complete === false ? 'no' : '',
+        ...txt('chaired_by', d.chaired_by, d.chaired_by_hi), ...txt('agenda_items', joined(d.agenda_items), joined(d.agenda_items_hi)),
+        ...txt('summary', d.raw_notes, d.raw_notes_hi) });
+    } else if (kind === 'clf_loans' && r.type === 'clf_loan_repayment') {
+      const row = (x, label) => ({ ...base(r), ...txt('period', d.period, d.period_hi), vo_serial: label ?? x.serial,
+        ...(label ? txt('vo_name', 'TOTALS ROW (as written)', 'जोड़ (जैसा लिखा)') : txt('vo_name', x.vo_name, x.vo_name_hi)),
+        ...Object.fromEntries(CLF_LOAN_COLS.map(([k]) => [k, x[k]])), total: x.total,
+        parts_sum: loanRowSum(x), adds_up: loanRowBad(x) ? 'no' : 'yes', date: x.date ?? '' });
+      for (const x of d.rows || []) out.push(row(x));
+      if (d.totals_row) out.push(row(d.totals_row, 'totals'));
     }
   }
   downloadCsv(kind, out);
+}
+
+// ─── CLF VO lists (team can correct a list, even after the MBK confirmed it) ───
+function renderClfLists() {
+  document.getElementById('clf-lists').innerHTML = clfs.length ? `<h2>${T('CLF की VO सूचियाँ', 'CLF VO lists')}</h2>` +
+    clfs.map(c => `<details class="card"><summary><strong>${esc(c.name)}</strong> · ${(c.vo_list || []).length} VO ·
+        ${c.vo_list_confirmed ? '✔ ' + T('पक्की', 'confirmed') + ' ' + fmtTime(c.confirmed_at) : T('अभी पक्की नहीं', 'not yet confirmed')}</summary>
+      <p class="hint">${T('एक पंक्ति में एक VO: क्रम संख्या | नाम (हिंदी) | नाम (English) | गाँव', 'One VO per line: number | name (Hindi) | name (English) | village')}</p>
+      <textarea id="vl-${c.id}" rows="12" style="width:100%">${esc((c.vo_list || []).map(v => [v.serial, v.name_hi, v.name || '', v.village_hi || ''].join(' | ')).join('\n'))}</textarea>
+      <button class="button" onclick="saveClfList('${c.id}')">${T('सूची सेव करें (पक्की)', 'Save list (confirmed)')}</button>
+    </details>`).join('') : '';
+}
+async function saveClfList(id) {
+  const list = document.getElementById('vl-' + id).value.split('\n').map(l => l.split('|').map(x => x.trim()))
+    .filter(p => Number(p[0]) && (p[1] || p[2]))
+    .map(([serial, name_hi, name, village_hi]) => ({ serial: Number(serial), name_hi: name_hi || name, name: name || '', village_hi: village_hi || '' }))
+    .sort((a, b) => a.serial - b.serial);
+  const { data: { session } } = await sb.auth.getSession();
+  const { error } = await sb.from('clfs').update({ vo_list: list, vo_list_confirmed: true,
+    confirmed_at: new Date().toISOString(), confirmed_by: session.user.id }).eq('id', id);
+  if (error) { alert('Could not save: ' + error.message); return; }
+  alert(LT(`${list.length} VO सेव हुए`, `Saved ${list.length} VOs`));
+  Object.assign(clfs.find(c => c.id === id), { vo_list: list, vo_list_confirmed: true });
+  renderClfLists();
 }
 
 (async function () {
@@ -202,13 +285,15 @@ function exportCsv(kind) {
       fetchAll('submissions', '*'),
       fetchAll('photos', 'id, submission_id, page_no, status, model, input_tokens, output_tokens, removed_at'),
       fetchAll('records', 'id, submission_id, photo_id, type, data, flags, confirmed, edited, created_at'),
-    ]);
+      fetchAll('clfs', '*'),
+    ]).then(([a, b, c, d]) => { clfs = d; return [a, b, c]; });
     // Removed photos (and their tables) are left out everywhere.
     photos = photos.filter(p => !p.removed_at);
     const live = new Set(photos.map(p => p.id));
     records = records.filter(r => live.has(r.photo_id));
     subs.sort((a, b) => b.created_at.localeCompare(a.created_at));
     render();
+    renderClfLists();
   } catch (err) {
     document.getElementById('rows').innerHTML = `<tr><td colspan="10" class="error">${T('लोड नहीं हुआ', 'Could not load')}: ${esc(err.message)}</td></tr>`;
   }

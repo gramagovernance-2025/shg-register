@@ -26,7 +26,7 @@
 <script>
 const STALE_MS = 5 * 60 * 1000;
 const sid = qs('id');
-let photos = [], records = [], sub = null, dirty = false, lastStatus = '';
+let photos = [], records = [], sub = null, clf = null, dirty = false, lastStatus = '';
 
 // ─── Form fields ───
 function field(name, value, lowConf, cls = '', unsureAs = name) {
@@ -110,18 +110,106 @@ function minutesForm(d, lc) {
     </label>`;
 }
 
+// ─── CLF forms ───
+function clfAttendanceForm(d, lc) {
+  const vos = d.vos || [], staff = d.staff || [];
+  const nP = vos.filter(v => v.present === 'P').length, nA = vos.filter(v => v.present === 'A').length;
+  const voRows = [...vos, {}, {}].map((v, i) => {
+    const pre = `vos[${i}].`, isNew = !Object.keys(v).length;
+    const sel = x => (v.present === x ? ' selected' : '');
+    return `<tr class="${isNew ? 'new-row' : ''}">
+      <td>${field(pre + 'serial', v.serial, lc, 'num tiny')}</td>
+      <td>${field2(pre + 'vo_name', v, lc, 'name')}</td>
+      <td>${field2(pre + 'village', v, lc)}</td>
+      <td><select name="${pre}present" class="${lc.has(pre + 'present') ? 'unsure' : ''}">
+            <option value=""></option><option value="P"${sel('P')}>✓ P</option><option value="A"${sel('A')}>✗ A</option>
+          </select></td>
+      <td>${field2(pre + 'president', v, lc, 'name')}</td>
+      <td>${field2(pre + 'secretary', v, lc, 'name')}</td>
+      <td>${field2(pre + 'others', v, lc, 'name')}</td>
+      <td>${isNew ? '' : delBox(pre)}</td>
+    </tr>`;
+  }).join('');
+  const staffRows = [...staff, {}].map((m, i) => {
+    const pre = `staff[${i}].`, isNew = !Object.keys(m).length;
+    return `<tr class="${isNew ? 'new-row' : ''}">
+      <td>${field(pre + 'serial', m.serial, lc, 'num tiny')}</td>
+      <td>${field(pre + 'name', m.name, lc, 'name')}</td>
+      <td>${field(pre + 'designation', m.designation, lc)}</td>
+      <td><input type="checkbox" name="${pre}signed"${m.signed ? ' checked' : ''}></td>
+      <td>${isNew ? '' : delBox(pre)}</td>
+    </tr>`;
+  }).join('');
+  return `${vos.length ? `<p class="count-line">${T(`${nP} उपस्थित · ${nA} अनुपस्थित`, `${nP} present · ${nA} absent`)}</p>` : ''}
+    <input type="hidden" name="n_vos" value="${vos.length + 2}">
+    <div class="table-wrap"><table class="edit">
+      <thead><tr><th>#</th><th>VO</th><th>${T('गाँव', 'Village')}</th><th>${T('उपस्थित', 'Present')}</th>
+        <th>${T('अध्यक्ष', 'President')}</th><th>${T('सचिव', 'Secretary')}</th><th>${T('अन्य', 'Others')}</th><th>✕</th></tr></thead>
+      <tbody>${voRows}</tbody></table></div>
+    <h3>${T('स्टाफ', 'Staff')}</h3>
+    <input type="hidden" name="n_staff" value="${staff.length + 1}">
+    <div class="table-wrap"><table class="edit">
+      <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>${T('पद', 'Post')}</th><th>${T('हस्ताक्षर', 'Signed')}</th><th>✕</th></tr></thead>
+      <tbody>${staffRows}</tbody></table></div>`;
+}
+
+function clfMinutesForm(d, lc) {
+  const q = d.quorum_complete;
+  return `<div class="row2">
+      <label>${T('कोरम पूरा?', 'Quorum complete?')}
+        <select name="quorum_complete"><option value=""></option>
+          <option value="yes"${q === true ? ' selected' : ''}>${LT('हाँ', 'Yes')}</option>
+          <option value="no"${q === false ? ' selected' : ''}>${LT('नहीं', 'No')}</option></select></label>
+      <label>${T('अध्यक्षता', 'Chaired by')} ${field2('chaired_by', d, lc, 'name')}</label>
+    </div>
+    <label>${T('चर्चा के विषय (एक पंक्ति में एक)', 'Agenda items (one per line)')}
+      ${area2('agenda_items', (d.agenda_items_hi || []).join('\n'), (d.agenda_items || []).join('\n'), 8)}
+    </label>
+    <label>${T('सारांश', 'Summary')} ${area2('raw_notes', d.raw_notes_hi, d.raw_notes, 3)}</label>`;
+}
+
+function clfLoanForm(d, lc) {
+  const rows = d.rows || [], tot = d.totals_row || {};
+  const cols = [...CLF_LOAN_COLS, ['total', 'कुल', 'Total']];
+  const body = [...rows, {}].map((r, i) => {
+    const pre = `rows[${i}].`, isNew = !Object.keys(r).length;
+    return `<tr class="${loanRowBad(r) ? 'mismatch' : ''}${isNew ? ' new-row' : ''}">
+      <td>${field(pre + 'serial', r.serial, lc, 'num tiny')}${field2(pre + 'vo_name', r, lc, 'name')}</td>
+      ${cols.map(([k]) => `<td>${field(pre + k, r[k] === 0 ? '' : r[k], lc, 'num')}</td>`).join('')}
+      <td>${field(pre + 'date', r.date, lc)}</td>
+      <td>${isNew ? '' : delBox(pre)}</td>
+    </tr>`;
+  }).join('');
+  return `<label>${T('अवधि', 'Period')} ${field2('period', d, lc)}</label>
+    <input type="hidden" name="n_rows" value="${rows.length + 1}">
+    <div class="table-wrap"><table class="edit loan">
+      <thead><tr><th>VO</th>${cols.map(([, hi, en]) => `<th>${T(hi, en)}</th>`).join('')}<th>${T('तारीख', 'Date')}</th><th>✕</th></tr></thead>
+      <tbody>${body}
+        <tr class="sum-row"><td>${T('जोड़ (नीचे लिखा)', 'Totals row')}</td>
+          ${cols.map(([k]) => `<td>${field('totals_row.' + k, tot[k] === 0 ? '' : tot[k], lc, 'num')}</td>`).join('')}<td></td><td></td></tr>
+      </tbody></table></div>
+    <p class="hint">${T('लाल पंक्ति = हिस्सों का जोड़ "कुल" से नहीं मिलता। रजिस्टर से मिलाकर ठीक करें।',
+      'Red row = the parts do not add up to the total. Check against the register.')}</p>`;
+}
+
+const FORMS = {
+  meeting_attendance_table: (d, lc) => attendanceForm(d, lc),
+  meeting_minutes: (d, lc) => minutesForm(d, lc),
+  clf_attendance: clfAttendanceForm, clf_minutes: clfMinutesForm, clf_loan_repayment: clfLoanForm,
+};
+
 function recordForm(r, savedId) {
   const d = r.data, lc = new Set(d.low_confidence_fields || []);
-  const title = r.type === 'meeting_attendance_table' ? T('उपस्थिति और बचत', 'Attendance &amp; savings') : T('बैठक कार्यवाही', 'Meeting minutes');
+  const title = T(...(RECORD_TITLES[r.type] || [r.type, r.type]));
   return `<form class="record" id="rec-${r.id}" data-id="${r.id}">
     <h2>${title}${r.confirmed ? ` <span class="tag ok">✔ ${T('पुष्टि हुई', 'Confirmed')}</span>` : ''}</h2>
     ${savedId === r.id ? `<p class="saved">${T('सेव हो गया', 'Saved')}</p>` : ''}
     ${(() => { const fl = flagTexts(r.type, d); return fl.length ? `<ul class="flags">${fl.map(([hi, en]) => `<li>⚠ ${T(esc(hi), esc(en))}</li>`).join('')}</ul>` : ''; })()}
-    <div class="row2">
+    ${r.type === 'clf_loan_repayment' ? '' : `<div class="row2">
       <label>${T('तारीख', 'Date')} ${field('meeting_date', d.meeting_date, lc)}</label>
       <label>${T('बैठक संख्या', 'Meeting no.')} ${field('meeting_number', d.meeting_number, lc, 'num')}</label>
-    </div>
-    ${r.type === 'meeting_attendance_table' ? attendanceForm(d, lc) : minutesForm(d, lc)}
+    </div>`}
+    ${FORMS[r.type] ? FORMS[r.type](d, lc) : ''}
     <button class="primary" type="submit">${r.confirmed ? T('फिर से सेव करें', 'Save again') : '✔ ' + T('सही है, सेव करें', 'Correct — save')}</button>
   </form>`;
 }
@@ -144,9 +232,13 @@ const ERRORS_HI = {
 function duplicatePhotos() {
   const sig = r => {
     const d = r.data || {};
-    const body = r.type === 'meeting_attendance_table'
-      ? (d.members || []).map(m => [m.serial_number, m.total_savings])
-      : [d.financial_summary, d.members_present];
+    const body = {
+      meeting_attendance_table: () => (d.members || []).map(m => [m.serial_number, m.total_savings]),
+      meeting_minutes: () => [d.financial_summary, d.members_present],
+      clf_attendance: () => (d.vos || []).map(v => [v.serial, v.present]).concat((d.staff || []).map(m => m.name)),
+      clf_minutes: () => d.agenda_items_hi,
+      clf_loan_repayment: () => (d.rows || []).map(x => [x.serial, x.total]),
+    }[r.type]?.();
     return JSON.stringify([r.type, d.meeting_date, d.meeting_number, body]);
   };
   const seen = {}, dups = {};
@@ -201,6 +293,11 @@ async function load(savedId) {
   const live = new Set(photos.map(p => p.id));
   records = (rec.data || []).filter(r => live.has(r.photo_id));
   sub = s.data;
+  clf = null;
+  if (isClf(sub) && sub.clf_id) {
+    const { data } = await sb.from('clfs').select('*').eq('id', sub.clf_id).maybeSingle();
+    clf = data;
+  }
   lastStatus = JSON.stringify(photos.map(p => [p.id, p.status]));
 
   const { data: urls } = photos.length
@@ -213,17 +310,17 @@ async function load(savedId) {
   const photoNo = id => photos.findIndex(p => p.id === id) + 1;
   const pending = photos.some(p => p.status === 'queued' || p.status === 'processing');
   main.innerHTML = `
-    <h1>${esc(sub.shg_name)}</h1>
-    <p class="meta">${sub.vo_name ? 'VO: ' + esc(sub.vo_name) + ' · ' : ''}CM: ${esc(sub.cm_name)} ·
+    <h1>${levelTag(sub)} ${esc(groupName(sub))}</h1>
+    <p class="meta">${sub.vo_name ? 'VO: ' + esc(sub.vo_name) + ' · ' : ''}${isClf(sub) ? 'MBK' : 'CM'}: ${esc(sub.cm_name)} ·
       ${T('बैठक', 'Meeting')}: ${fmtDate(sub.meeting_date)}${sub.meeting_number ? ' · #' + esc(sub.meeting_number) : ''}</p>
     ${sub.notes ? `<p class="hint">${esc(sub.notes)}</p>` : ''}
     <div class="meta-actions">
       <button type="button" class="small-btn" onclick="toggleDetails()">✏️ ${T('विवरण बदलें', 'Edit details')}</button>
     </div>
     <form id="details-form" class="card details-form" hidden onsubmit="saveDetails(event)">
-      <label>${T('आपका नाम (CM)', 'Your name (CM)')} <input name="cm_name" required value="${esc(sub.cm_name)}"></label>
-      <label>${T('ग्राम संगठन (VO)', 'VO name')} <input name="vo_name" value="${esc(sub.vo_name)}"></label>
-      <label>${T('समूह का नाम', 'Samooh name')} <input name="shg_name" required value="${esc(sub.shg_name)}"></label>
+      <label>${T('आपका नाम', 'Your name')} (${isClf(sub) ? 'MBK' : 'CM'}) <input name="cm_name" required value="${esc(sub.cm_name)}"></label>
+      ${isClf(sub) ? '' : `<label>${T('ग्राम संगठन (VO)', 'VO name')} <input name="vo_name" value="${esc(sub.vo_name)}"></label>
+      <label>${T('समूह का नाम', 'Samooh name')} <input name="shg_name" required value="${esc(sub.shg_name)}"></label>`}
       <div class="row2">
         <label>${T('बैठक की तारीख', 'Meeting date')} <input type="date" name="meeting_date" value="${esc(sub.meeting_date ? String(sub.meeting_date).slice(0, 10) : '')}"></label>
         <label>${T('बैठक संख्या', 'Meeting no.')} <input name="meeting_number" inputmode="numeric" value="${esc(sub.meeting_number)}"></label>
@@ -234,6 +331,7 @@ async function load(savedId) {
     </form>
     ${pending ? `<p class="banner">⏳ ${T('फोटो पढ़ी जा रही हैं… यह पेज अपने आप अपडेट होगा (हर फोटो में लगभग 1 मिनट)।',
       'Reading photos… this page updates by itself (about 1 minute per photo).')}</p>` : ''}
+    ${voListBox(pending)}
     <p class="legend">${T('<span class="unsure-sample">पीला</span> = पक्का नहीं, जाँचें',
       '<span class="unsure-sample">yellow</span> = unsure, please check')} ·
       ${T('<span class="mismatch-sample">लाल</span> = जोड़ नहीं मिलता', '<span class="mismatch-sample">red</span> = totals don\'t add up')}</p>
@@ -265,6 +363,7 @@ async function load(savedId) {
     </section>
     <p><a class="button" href="index.html">+ ${T('नई बैठक', 'New meeting')}</a></p>`;
 
+  document.getElementById('vo-list-form')?.addEventListener('submit', confirmVoList);
   document.querySelectorAll('form.record').forEach(f => {
     f.addEventListener('input', () => { dirty = true; });
     f.addEventListener('submit', saveRecord);
@@ -285,11 +384,13 @@ async function saveDetails(ev) {
   const f = Object.fromEntries(new FormData(ev.target).entries());
   const btn = ev.target.querySelector('button[type=submit]');
   btn.disabled = true;
-  const { error } = await sb.from('submissions').update({
-    cm_name: f.cm_name.trim(), vo_name: f.vo_name.trim() || null, shg_name: f.shg_name.trim(),
+  const upd = {
+    cm_name: f.cm_name.trim(),
     meeting_date: f.meeting_date || null, meeting_number: f.meeting_number.trim() || null,
     notes: f.notes.trim() || null,
-  }).eq('id', sid);
+  };
+  if (!isClf(sub)) Object.assign(upd, { vo_name: f.vo_name.trim() || null, shg_name: f.shg_name.trim() });
+  const { error } = await sb.from('submissions').update(upd).eq('id', sid);
   if (error) {
     alert(LT('सेव नहीं हुआ: ', 'Could not save: ') + error.message);
     btn.disabled = false;
@@ -327,6 +428,7 @@ function applyEdits(type, old, form) {
   const g = name => form.elements[name] ? form.elements[name].value : '';
   const checked = name => form.elements[name] && form.elements[name].checked;
   const data = JSON.parse(JSON.stringify(old));
+  if (type.startsWith('clf_')) return applyClfEdits(type, data, g, checked);
   data.meeting_date = textVal(g('meeting_date'));
   data.meeting_number = numVal(g('meeting_number'));
   if (type === 'meeting_attendance_table') {
@@ -367,6 +469,118 @@ function applyEdits(type, old, form) {
     }
   }
   return data;
+}
+
+function applyClfEdits(type, data, g, checked) {
+  const lines = v => v.split('\n').map(s => s.trim()).filter(Boolean);
+  const both = (obj, pre, k) => { obj[k] = textVal(g(pre + k)) || ''; obj[k + '_hi'] = textVal(g(pre + k + '_hi')) || ''; };
+  if (type !== 'clf_loan_repayment') {
+    data.meeting_date = textVal(g('meeting_date'));
+    data.meeting_number = numVal(g('meeting_number'));
+  }
+  if (type === 'clf_attendance') {
+    data.vos = [];
+    for (let i = 0; i < Number(g('n_vos')); i++) {
+      const p = `vos[${i}].`;
+      if ((!g(p + 'vo_name').trim() && !g(p + 'vo_name_hi').trim()) || checked(p + 'delete')) continue;
+      const v = { serial: numVal(g(p + 'serial')), present: g(p + 'present') };
+      for (const k of ['vo_name', 'village', 'president', 'secretary', 'others']) both(v, p, k);
+      data.vos.push(v);
+    }
+    data.staff = [];
+    for (let i = 0; i < Number(g('n_staff')); i++) {
+      const p = `staff[${i}].`;
+      if (!g(p + 'name').trim() || checked(p + 'delete')) continue;
+      data.staff.push({ serial: numVal(g(p + 'serial')), name: g(p + 'name').trim(),
+        designation: g(p + 'designation').trim(), signed: !!checked(p + 'signed') });
+    }
+  } else if (type === 'clf_minutes') {
+    const q = g('quorum_complete');
+    data.quorum_complete = q === 'yes' ? true : q === 'no' ? false : null;
+    both(data, '', 'chaired_by');
+    data.agenda_items = lines(g('agenda_items'));
+    data.agenda_items_hi = lines(g('agenda_items_hi'));
+    both(data, '', 'raw_notes');
+  } else if (type === 'clf_loan_repayment') {
+    both(data, '', 'period');
+    const keys = [...CLF_LOAN_COLS.map(([k]) => k), 'total'];
+    data.rows = [];
+    for (let i = 0; i < Number(g('n_rows')); i++) {
+      const p = `rows[${i}].`;
+      if ((!g(p + 'vo_name').trim() && !g(p + 'vo_name_hi').trim()) || checked(p + 'delete')) continue;
+      const r = { serial: numVal(g(p + 'serial')), date: g(p + 'date').trim() };
+      both(r, p, 'vo_name');
+      for (const k of keys) r[k] = numVal(g(p + k)) ?? 0;   // blank = 0, as the reader returns it
+      data.rows.push(r);
+    }
+    data.totals_row = {};
+    for (const k of keys) data.totals_row[k] = numVal(g('totals_row.' + k)) ?? 0;
+  }
+  return data;
+}
+
+// ─── CLF VO list: drafted from the first attendance pages, confirmed once by the MBK ───
+function voListBox(pending) {
+  if (!clf) return '';
+  const loanToFix = records.filter(r => r.type === 'clf_loan_repayment' && !r.confirmed && r.data && r.data.vo_list_used === false);
+  if (clf.vo_list_confirmed) {
+    return loanToFix.length ? `<p class="banner">${T('VO सूची पक्की हो चुकी है। लोन पेज के VO नाम सूची से ठीक करने के लिए दोबारा पढ़ें।',
+      'The VO list is confirmed. Re-read the loan page to take the VO names from the list.')}
+      <button type="button" onclick="rereadLoans()">${T('दोबारा पढ़ें', 'Re-read')}</button></p>` : '';
+  }
+  const list = clf.vo_list || [];
+  if (!list.length || pending) return '';   // wait until the attendance pages are read
+  const rows = [...list, {}, {}].map((v, i) => `<tr class="${v.serial ? '' : 'new-row'}">
+      <td><input name="vl[${i}].serial" value="${esc(v.serial)}" class="num tiny" inputmode="numeric"></td>
+      <td><input name="vl[${i}].name_hi" value="${esc(v.name_hi)}" class="name l-hi"><input name="vl[${i}].name" value="${esc(v.name)}" class="name l-en"></td>
+      <td><input name="vl[${i}].village_hi" value="${esc(v.village_hi)}"></td></tr>`).join('');
+  return `<form id="vo-list-form" class="card vo-list-box">
+    <h2>📋 ${T('इस CLF की VO सूची — एक बार जाँचें और पक्का करें', "This CLF's VO list — check once and confirm")}</h2>
+    <p class="hint">${T(`यह सूची उपस्थिति पेज से बनी है (${list.length} VO)। नाम और क्रम संख्या रजिस्टर से मिलाएँ, ठीक करें, फिर पक्का करें। इसके बाद हर लोन पेज पर VO के नाम इसी सूची से आएँगे।`,
+      `Made from the attendance pages (${list.length} VOs). Check names and numbers against the register, correct them, then confirm. After this, every loan page takes VO names from this list.`)}</p>
+    <input type="hidden" name="n_vl" value="${list.length + 2}">
+    <div class="table-wrap"><table class="edit">
+      <thead><tr><th>#</th><th>VO</th><th>${T('गाँव', 'Village')}</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <button class="primary" type="submit">✔ ${T('सूची सही है, पक्की करें', 'List is correct — confirm')}</button>
+  </form>`;
+}
+
+async function confirmVoList(ev) {
+  ev.preventDefault();
+  const form = ev.target, g = n => (form.elements[n] ? form.elements[n].value.trim() : '');
+  const list = [];
+  for (let i = 0; i < Number(g('n_vl')); i++) {
+    const serial = Number(g(`vl[${i}].serial`)), name_hi = g(`vl[${i}].name_hi`), name = g(`vl[${i}].name`);
+    if (!serial || (!name_hi && !name)) continue;
+    list.push({ serial, name_hi: name_hi || name, name, village_hi: g(`vl[${i}].village_hi`) });
+  }
+  list.sort((a, b) => a.serial - b.serial);
+  const dupSerial = list.find((v, i) => i && v.serial === list[i - 1].serial);
+  if (dupSerial) { alert(LT(`क्रम संख्या ${dupSerial.serial} दो बार है`, `Number ${dupSerial.serial} appears twice`)); return; }
+  if (!confirm(LT(`${list.length} VO की सूची पक्की करें? बाद में इसे सिर्फ टीम बदल सकेगी।`,
+    `Confirm the list of ${list.length} VOs? After this only the team can change it.`))) return;
+  form.querySelector('button[type=submit]').disabled = true;
+  const { data: { session } } = await sb.auth.getSession();
+  const { error } = await sb.from('clfs').update({
+    vo_list: list, vo_list_confirmed: true, confirmed_at: new Date().toISOString(), confirmed_by: session.user.id,
+  }).eq('id', clf.id);
+  if (error) { alert(LT('सेव नहीं हुआ: ', 'Could not save: ') + error.message); form.querySelector('button[type=submit]').disabled = false; return; }
+  clf.vo_list_confirmed = true;
+  await rereadLoans();
+}
+
+// Loan pages read before the list was confirmed: read again so VO names come from the list.
+async function rereadLoans() {
+  const ids = [...new Set(records.filter(r => r.type === 'clf_loan_repayment' && !r.confirmed && r.data && r.data.vo_list_used === false)
+    .map(r => r.photo_id))];
+  for (const id of ids) {
+    const p = photos.find(x => x.id === id);
+    if (p) { p.status = 'processing'; p.started_at = new Date().toISOString(); }
+    await startProcessing(id);
+  }
+  await load();
+  if (ids.length) poll();
 }
 
 async function saveRecord(ev) {

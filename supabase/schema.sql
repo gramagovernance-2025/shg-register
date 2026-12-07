@@ -1,4 +1,4 @@
--- SHG Register App — database setup.
+-- SHG Register App — database setup (SHG and CLF meetings).
 -- Run this whole file once in Supabase: SQL Editor → New query → paste → Run.
 -- Safe to run again (it skips things that already exist).
 --
@@ -18,11 +18,27 @@ create table if not exists profiles (
   created_at timestamptz not null default now()
 );
 
+-- CLFs and their VO lists. vo_list: [{serial, name_hi, name, village_hi}], drafted from
+-- the first attendance pages and confirmed once by the MBK; loan pages use it to name rows.
+create table if not exists clfs (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  created_at timestamptz not null default now(),
+  created_by uuid default auth.uid() references auth.users(id),
+  vo_list jsonb not null default '[]'::jsonb,
+  vo_list_confirmed boolean not null default false,
+  confirmed_at timestamptz,
+  confirmed_by uuid references auth.users(id)
+);
+
 create table if not exists submissions (
   id uuid primary key default gen_random_uuid(),
   created_at timestamptz not null default now(),
   created_by uuid default auth.uid() references auth.users(id),
-  cm_name text,
+  level text not null default 'shg' check (level in ('shg', 'clf')),
+  clf_id uuid references clfs(id),   -- CLF meetings
+  clf_name text,
+  cm_name text,                      -- CM (SHG) or MBK (CLF)
   vo_name text,
   shg_name text,
   meeting_date date,
@@ -53,7 +69,8 @@ create table if not exists records (
   id uuid primary key default gen_random_uuid(),
   photo_id uuid not null references photos(id) on delete cascade,
   submission_id uuid not null references submissions(id) on delete cascade,
-  type text not null check (type in ('meeting_attendance_table', 'meeting_minutes')),
+  type text not null check (type in ('meeting_attendance_table', 'meeting_minutes',
+                                     'clf_attendance', 'clf_minutes', 'clf_loan_repayment')),
   original jsonb not null,     -- exactly what the model returned (never changed)
   data jsonb not null,         -- current values, including CM corrections
   flags jsonb not null default '[]'::jsonb,
@@ -180,6 +197,42 @@ create policy "view register photos" on storage.objects for select
 drop policy if exists "admins delete register photos" on storage.objects;
 create policy "admins delete register photos" on storage.objects for delete
   using (bucket_id = 'register-photos' and is_admin());
+
+-- ─── Who may do what with CLFs ───
+-- Everyone using the app may see CLF names and VO lists (names of village
+-- organisations, not of people) and add a new CLF. Anyone may edit a list until
+-- it is confirmed; after that only the team.
+alter table clfs enable row level security;
+drop policy if exists "read clfs" on clfs;
+create policy "read clfs" on clfs for select using (auth.uid() is not null);
+drop policy if exists "add clfs" on clfs;
+create policy "add clfs" on clfs for insert with check (is_member() or created_by = auth.uid());
+drop policy if exists "edit vo list" on clfs;
+create policy "edit vo list" on clfs for update using (is_member() or not vo_list_confirmed) with check (true);
+drop policy if exists "admins delete clfs" on clfs;
+create policy "admins delete clfs" on clfs for delete using (is_admin());
+
+grant select, insert, delete on clfs to authenticated;
+grant update (vo_list, vo_list_confirmed, confirmed_at, confirmed_by) on clfs to authenticated;
+grant select, insert, update, delete on clfs to service_role;
+
+-- ─── Add VOs read from an attendance page to a CLF's draft list ───
+-- Used by the process-photo function only. Pages are read in parallel, so the
+-- merge happens in one UPDATE (rows already in the list are kept).
+create or replace function merge_vo_list(p_clf uuid, p_items jsonb) returns void
+language sql security definer set search_path = public as $$
+  update clfs c set vo_list = (
+    select coalesce(jsonb_agg(item order by serial), '[]'::jsonb) from (
+      select distinct on (serial) serial, item from (
+        select (e->>'serial')::int as serial, e as item, 0 as pri from jsonb_array_elements(c.vo_list) e
+        union all
+        select (e->>'serial')::int, e, 1 from jsonb_array_elements(p_items) e
+      ) u where serial is not null order by serial, pri
+    ) t
+  ) where c.id = p_clf and not c.vo_list_confirmed;
+$$;
+revoke execute on function merge_vo_list(uuid, jsonb) from public, anon, authenticated;
+grant execute on function merge_vo_list(uuid, jsonb) to service_role;
 
 -- ─── ADDING USERS ──────────────────────────────────────────
 -- CMs and MBKs need no account. For each TEAM member:
