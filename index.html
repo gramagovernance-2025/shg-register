@@ -12,6 +12,7 @@
     <a class="brand" href="index.html"><span class="l-hi">जीविका रजिस्टर</span><span class="l-en">JEEViKA Register</span></a>
     <nav id="nav" hidden>
       <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
+      <a href="mine.html"><span class="l-hi">मेरी बैठकें</span><span class="l-en">My meetings</span></a>
       <a class="team-only" href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
       <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
       <button class="linklike team-only" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
@@ -72,6 +73,8 @@
       <h2><span class="l-hi">रजिस्टर की फोटो</span><span class="l-en">Register photos</span></h2>
       <p class="hint"><span class="l-hi">पूरा पेज दिखे · पेज सपाट हो · अच्छी रोशनी · फोन स्थिर रखें</span>
         <span class="l-en">Whole page in frame · flat · good light · hold steady</span></p>
+      <p class="hint shg-only tip ldp-tip">📒 <span class="l-hi">LDP रजिस्टर (छपा लेन-देन प्रपत्र): हर पन्ने की 2 फोटो — (1) पूरा पन्ना, नीचे बैंक वाले हिस्से तक; (2) ऊपर की सदस्य तालिका पास से, शीर्षक से 'कुल' पंक्ति तक</span>
+        <span class="l-en">LDP register (printed transaction sheet): 2 photos per page — (1) the whole page, down to the bank section; (2) a close-up of the member table at the top, from the headings to the 'कुल' row</span></p>
       <p class="hint clf-only tip"><span class="l-hi">लोन रजिस्टर: दोनों पेज एक ही फोटो में लें (VO के नाम बाएँ पेज पर होते हैं)</span>
         <span class="l-en">Loan register: take both pages in one photo (VO names are on the left page)</span></p>
 
@@ -99,6 +102,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
+<script src="supabase/functions/process-photo/ldp.js"></script>
 <script src="app.js"></script>
 <script>
 let mode = 'new', pickedId = null, mine = [], clfs = [];
@@ -170,7 +174,8 @@ function renderPick() {
   const count = document.getElementById('photo-count');
   const status = document.getElementById('upload-status');
   const btn = document.getElementById('submit-btn');
-  const chosen = [];
+  const picker = makePicker(previews, count);
+  const chosen = picker.items;
   // Kept across attempts so a failed upload can be resumed without duplicates.
   let submissionId = null, firstPage = 1;
   const uploaded = [];   // photo ids, by position in `chosen` at submit time
@@ -179,29 +184,9 @@ function renderPick() {
   const saved = JSON.parse(localStorage.getItem('last_details') || '{}');
   for (const k of ['cm_name', 'vo_name', 'shg_name']) if (saved[k]) form.elements[k].value = saved[k];
 
-  function render() {
-    previews.innerHTML = '';
-    chosen.forEach((file, i) => {
-      const div = document.createElement('div');
-      div.className = 'preview';
-      const img = document.createElement('img');
-      img.src = URL.createObjectURL(file);
-      const x = document.createElement('button');
-      x.type = 'button';
-      x.textContent = '✕';
-      x.onclick = () => { chosen.splice(i, 1); render(); };
-      if (submissionId) x.hidden = true;   // already uploading: keep the list fixed
-      div.append(img, x);
-      previews.append(div);
-    });
-    count.innerHTML = chosen.length
-      ? T(`${chosen.length} फोटो — और जोड़ सकते हैं`, `${chosen.length} photo(s) — you can add more`)
-      : T('कोई फोटो नहीं', 'No photos yet');
-  }
-  render();
   for (const id of ['camera-input', 'gallery-input']) {
     const input = document.getElementById(id);
-    input.addEventListener('change', () => { for (const f of input.files) chosen.push(f); input.value = ''; render(); });
+    input.addEventListener('change', () => { picker.add([...input.files]); input.value = ''; });
   }
   document.getElementById('pick-search').addEventListener('input', renderPick);
 
@@ -210,6 +195,7 @@ function renderPick() {
     if (mode === 'add' && !submissionId && !pickedId) { alert(LT('कृपया बैठक चुनें', 'Please choose the meeting')); return; }
     if (!chosen.length) { alert(LT('कृपया फोटो जोड़ें', 'Please add a photo')); return; }
     btn.disabled = true;
+    picker.lock();   // uploading: keep the list fixed so a retry does not send duplicates
     document.getElementById('mode-new').disabled = document.getElementById('mode-add').disabled = true;
 
     try {
@@ -273,19 +259,18 @@ function renderPick() {
   renderClfs();
   setLevel(level);
 
-  // Meetings sent from this phone: used for "add to an earlier meeting" and the Recent list.
-  const ids = myMeetings();
-  if (ids.length) {
-    const { data } = await sb.from('submissions')
-      .select('id, level, cm_name, vo_name, shg_name, clf_name, meeting_date, meeting_number, created_at, photos(id, removed_at)')
-      .in('id', ids.slice(0, 300));
-    mine = (data || []).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-  }
+  // Meetings sent from this phone (deleted ones left out): used for "add to an earlier meeting" and the Recent list.
+  const { data: { session } } = await sb.auth.getSession();
+  const { data } = await sb.from('submissions')
+    .select('id, level, cm_name, vo_name, shg_name, clf_name, meeting_date, meeting_number, created_at, photos(id, removed_at)')
+    .eq('created_by', session.user.id).is('removed_at', null)
+    .order('created_at', { ascending: false }).limit(300);
+  mine = data || [];
   if (mode === 'add') renderPick();
   if (mine.length) {
     document.getElementById('recent').innerHTML = `<h2>${T('हाल ही में (इस फोन से)', 'Recent (from this phone)')}</h2><ul class="list">` +
       mine.slice(0, 5).map(s => `<li><a href="meeting.html?id=${s.id}">${meetingLine(s)} · ${photoCount(s)} ${T('फोटो', 'photos')}</a></li>`).join('') +
-      '</ul>';
+      `</ul><p><a href="mine.html">${T('सभी बैठकें देखें →', 'See all my meetings →')}</a></p>`;
   }
 })();
 </script>

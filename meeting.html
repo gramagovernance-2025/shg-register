@@ -12,6 +12,7 @@
     <a class="brand" href="index.html"><span class="l-hi">जीविका रजिस्टर</span><span class="l-en">JEEViKA Register</span></a>
     <nav id="nav" hidden>
       <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
+      <a href="mine.html"><span class="l-hi">मेरी बैठकें</span><span class="l-en">My meetings</span></a>
       <a class="team-only" href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
       <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
       <button class="linklike team-only" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
@@ -22,11 +23,13 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
+<script src="supabase/functions/process-photo/ldp.js"></script>
 <script src="app.js"></script>
 <script>
 const STALE_MS = 5 * 60 * 1000;
 const sid = qs('id');
 let photos = [], records = [], sub = null, clf = null, dirty = false, lastStatus = '';
+let plan = { superseded: {}, needsCloseup: new Set(), memberFor: {} };
 
 // ─── Form fields ───
 function field(name, value, lowConf, cls = '', unsureAs = name) {
@@ -47,30 +50,132 @@ function area2(name, hiVal, enVal, rows) {
 const delBox = pre => `<input type="checkbox" name="${pre}delete" title="हटाएँ / delete">`;
 const bad3 = (a, b, c) => isNum(a) && isNum(b) && isNum(c) && a + b !== c;
 
-function attendanceForm(d, lc) {
-  const members = d.members || [];
+const blank0 = v => (v === 0 ? '' : v);   // the reader returns 0 for blank cells
+
+// Member table: only the columns this page has; rows numbered 1, 2, 3…; the totals row
+// as written in the register, and the totals as the app adds them up (red if different).
+function memberForm(d, lc) {
+  const members = d.members || [], tot = d.totals_row || {};
+  const cols = LDP.MEMBER_COLS.filter(([k]) => (d.columns_present || []).includes(k));
+  const others = d.other_headings || [];
+  const nP = members.filter(m => m.attendance === 'P').length, nA = members.filter(m => m.attendance === 'A').length;
+  const style = ATTENDANCE_STYLES[d.attendance_style];
   const rows = [...members, {}, {}].map((m, i) => {
-    const pre = `members[${i}].`;
-    const isNew = !Object.keys(m).length;
-    const mismatch = bad3(m.previous_savings, m.today_savings, m.total_savings);
+    const pre = `members[${i}].`, isNew = !Object.keys(m).length;
     const sel = v => (m.attendance === v ? ' selected' : '');
-    return `<tr class="${mismatch ? 'mismatch' : ''}${isNew ? ' new-row' : ''}">
-      <td>${field(pre + 'serial_number', m.serial_number, lc, 'num tiny')}</td>
+    return `<tr class="${!isNew && LDP.memberRowBad(d, m) ? 'mismatch' : ''}${isNew ? ' new-row' : ''}">
+      <td class="rowno">${isNew ? '+' : i + 1}</td>
       <td>${field2(pre + 'name', m, lc, 'name')}</td>
       <td><select name="${pre}attendance" class="${lc.has(pre + 'attendance') ? 'unsure' : ''}">
             <option value=""></option><option value="P"${sel('P')}>P</option><option value="A"${sel('A')}>A</option>
           </select></td>
-      <td>${field(pre + 'previous_savings', m.previous_savings, lc, 'num')}</td>
-      <td>${field(pre + 'today_savings', m.today_savings, lc, 'num')}</td>
-      <td>${field(pre + 'total_savings', m.total_savings, lc, 'num')}</td>
+      ${cols.map(([k]) => `<td>${field(pre + k, blank0(m[k]), lc, 'num')}</td>`).join('')}
+      ${others.map((h, j) => `<td>${field(`${pre}other_amounts[${j}]`, blank0((m.other_amounts || [])[j]), lc, 'num')}</td>`).join('')}
       <td>${isNew ? '' : delBox(pre)}</td>
     </tr>`;
   }).join('');
-  return `<input type="hidden" name="n_members" value="${members.length + 2}">
+  const amountsShown = cols.length || others.length;
+  const sums = `<tr class="sum-row written"><td></td><td>${T('जोड़ — रजिस्टर में लिखा', 'Totals — as written')}</td>
+      <td>${field('totals_row.present_count', blank0(tot.present_count), lc, 'num tiny')}</td>
+      ${cols.map(([k]) => `<td>${field('totals_row.' + k, blank0(tot[k]), lc, 'num')}</td>`).join('')}
+      ${others.map((h, j) => `<td>${field(`totals_row.other_amounts[${j}]`, blank0((tot.other_amounts || [])[j]), lc, 'num')}</td>`).join('')}<td></td></tr>
+    <tr class="sum-row calc"><td></td><td>${T('जोड़ — ऐप ने जोड़ा', 'Totals — added up by the app')}</td>
+      <td data-sum="attendance"></td>
+      ${cols.map(([k]) => `<td data-sum="${k}"></td>`).join('')}
+      ${others.map((h, j) => `<td data-sum="other_amounts[${j}]"></td>`).join('')}<td></td></tr>`;
+  const loans = d.new_loans || [];
+  const showLoans = d.register_format === 'printed_sheet' || loans.length;
+  const loanRows = [...loans, {}].map((l, i) => {
+    const pre = `new_loans[${i}].`, isNew = !Object.keys(l).length;
+    return `<tr class="${isNew ? 'new-row' : ''}">
+      <td>${field2(pre + 'member_name', l, lc, 'name')}</td>
+      <td>${field2(pre + 'purpose', l, lc)}</td>
+      <td>${field(pre + 'loan_type_hi', l.loan_type_hi, lc)}</td>
+      <td>${field(pre + 'amount', blank0(l.amount), lc, 'num')}</td>
+      <td>${field(pre + 'instalments', blank0(l.instalments), lc, 'num tiny')}</td>
+      <td>${field(pre + 'instalment_amount', blank0(l.instalment_amount), lc, 'num')}</td>
+      <td>${isNew ? '' : delBox(pre)}</td>
+    </tr>`;
+  }).join('');
+  return `<p class="count-line">${T(`${nP} उपस्थित · ${nA} अनुपस्थित`, `${nP} present · ${nA} absent`)}
+      <span class="hint">· ${T('उपस्थिति', 'attendance')}: ${style ? T(...style) : '—'}</span></p>
+    <input type="hidden" name="n_members" value="${members.length + 2}">
+    <div class="table-wrap"><table class="edit members">
+      <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>P/A</th>
+        ${cols.map(([, hi, en]) => `<th>${T(hi, en)}</th>`).join('')}${others.map(h => `<th>${esc(h)}</th>`).join('')}<th>✕</th></tr></thead>
+      <tbody>${rows}${sums}</tbody></table></div>
+    <p class="hint">${T('नीचे की खाली पंक्तियों में छूटे सदस्य जोड़ें।', 'Add missing members in the blank rows.')}
+      ${amountsShown ? T('लाल = जोड़ नहीं मिलता, रजिस्टर से मिलाएँ।', 'Red = does not add up; check against the register.') : ''}</p>
+    ${showLoans ? `<h3>${T('नए ऋण (इस बैठक में दिए गए)', 'New loans (given at this meeting)')}</h3>
+    <input type="hidden" name="n_new_loans" value="${loans.length + 1}">
     <div class="table-wrap"><table class="edit">
-      <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>P/A</th><th>${T('पिछला', 'Prev')}</th><th>${T('आज', 'Today')}</th><th>${T('कुल', 'Total')}</th><th>✕</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-    <p class="hint">${T('नीचे की खाली पंक्तियों में छूटे सदस्य जोड़ें।', 'Add missing members in the blank rows.')}</p>`;
+      <thead><tr><th>${T('सदस्य', 'Member')}</th><th>${T('उद्देश्य', 'Purpose')}</th><th>${T('प्रकार', 'Type')}</th><th>${T('राशि', 'Amount')}</th>
+        <th>${T('किस्तें', 'Instalments')}</th><th>${T('किस्त राशि', 'Instalment')}</th><th>✕</th></tr></thead>
+      <tbody>${loanRows}</tbody></table></div>` : ''}`;
+}
+
+// Cash / bank book of the LDP sheet: the lines that have an amount, in four columns,
+// each with its written कुल योग and the app's own total.
+function cashForm(d, lc) {
+  const lines = d.lines || [], t = d.totals || {};
+  let blank = lines.length;
+  const parts = LDP.SECTIONS.map(([prefix, key, hi, en]) => {
+    const opts = code => LDP.LINES.filter(([c]) => c.startsWith(prefix + '.'))
+      .map(([c, lhi, len]) => `<option value="${c}"${c === code ? ' selected' : ''}>${esc(LT(lhi, len))}</option>`).join('');
+    const row = (l, idx, isNew) => `<tr class="${isNew ? 'new-row' : ''}">
+        <td><select name="lines[${idx}].code">${isNew ? `<option value="">${LT('+ लाइन चुनें', '+ choose line')}</option>` : ''}${opts(l.code)}</select>
+          ${field(`lines[${idx}].written_text_hi`, l.written_text_hi, lc, 'note')}</td>
+        <td>${field(`lines[${idx}].amount`, blank0(l.amount), lc, 'num')}</td>
+        <td>${isNew ? '' : delBox(`lines[${idx}].`)}</td></tr>`;
+    const body = lines.map((l, idx) => [l, idx]).filter(([l]) => String(l.code).startsWith(prefix + '.'))
+      .map(([l, idx]) => row(l, idx, false)).join('') + row({}, blank++, true);
+    return `<h3>${T(hi, en)}</h3>
+      <div class="table-wrap"><table class="edit cash">
+        <thead><tr><th>${T('लाइन (और लिखा हुआ विवरण)', 'Line (and any written note)')}</th><th>${T('राशि (₹)', 'Amount (₹)')}</th><th>✕</th></tr></thead>
+        <tbody>${body}
+          <tr class="sum-row written"><td>${T('कुल योग — रजिस्टर में लिखा', 'कुल योग — as written')}</td><td>${field('totals.' + key, blank0(t[key]), lc, 'num')}</td><td></td></tr>
+          <tr class="sum-row calc"><td>${T('जोड़ — ऐप ने जोड़ा', 'Total — added up by the app')}</td><td data-cashsum="${prefix}" data-written="totals.${key}"></td><td></td></tr>
+        </tbody></table></div>`;
+  }).join('');
+  return `<input type="hidden" name="n_lines" value="${blank}">${parts}
+    <p class="hint">${T('सिर्फ वे लाइनें दिखाई हैं जिनमें राशि लिखी है। छूटी लाइन नीचे "+ लाइन चुनें" से जोड़ें।',
+      'Only lines with an amount are shown. Add a missing line with "+ choose line".')}</p>`;
+}
+
+// Totals added up by the app, updated while the CM types. Red if different from the written total.
+function updateSums(form) {
+  const el = n => form.elements[n];
+  const deleted = pre => el(pre + 'delete') && el(pre + 'delete').checked;
+  const fmt = x => String(Math.round(x * 100) / 100);
+  const val = e => { const v = Number(String(e ? e.value : '').replace(/,/g, '').trim()); return Number.isFinite(v) ? v : 0; };
+  const mark = (td, total, writtenName) => {
+    td.textContent = fmt(total);
+    const w = el(writtenName), wv = w && w.value.trim() !== '' ? val(w) : null;
+    td.classList.toggle('sum-bad', wv !== null && Math.abs(wv - total) >= 0.01);
+    td.classList.toggle('sum-ok', wv !== null && Math.abs(wv - total) < 0.01);
+  };
+  const n = Number(el('n_members') ? el('n_members').value : 0);
+  form.querySelectorAll('td[data-sum]').forEach(td => {
+    const k = td.dataset.sum;
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const pre = `members[${i}].`;
+      if (deleted(pre) || (!el(pre + 'name').value.trim() && !el(pre + 'name_hi').value.trim())) continue;
+      total += k === 'attendance' ? (el(pre + 'attendance').value === 'P' ? 1 : 0) : val(el(pre + k));
+    }
+    mark(td, total, k === 'attendance' ? 'totals_row.present_count' : 'totals_row.' + k);
+  });
+  const nl = Number(el('n_lines') ? el('n_lines').value : 0);
+  form.querySelectorAll('td[data-cashsum]').forEach(td => {
+    const prefix = td.dataset.cashsum;
+    let total = 0;
+    for (let i = 0; i < nl; i++) {
+      const code = el(`lines[${i}].code`) ? el(`lines[${i}].code`).value : '';
+      if (!code.startsWith(prefix + '.') || code === prefix + '.total_payments' || deleted(`lines[${i}].`)) continue;
+      total += val(el(`lines[${i}].amount`));
+    }
+    mark(td, total, td.dataset.written);
+  });
 }
 
 function minutesForm(d, lc) {
@@ -193,24 +298,41 @@ function clfLoanForm(d, lc) {
 }
 
 const FORMS = {
-  meeting_attendance_table: (d, lc) => attendanceForm(d, lc),
+  meeting_attendance_table: memberForm,
   meeting_minutes: (d, lc) => minutesForm(d, lc),
+  shg_cash_book: cashForm,
   clf_attendance: clfAttendanceForm, clf_minutes: clfMinutesForm, clf_loan_repayment: clfLoanForm,
 };
 
 function recordForm(r, savedId) {
   const d = r.data, lc = new Set(d.low_confidence_fields || []);
-  const title = T(...(RECORD_TITLES[r.type] || [r.type, r.type]));
+  // Close-up: cells the whole-sheet photo read differently are shown yellow (not after the CM saved).
+  const full = r.type === 'meeting_attendance_table' && !r.confirmed && plan.closeupOf[r.id];
+  const diffs = full ? closeupDiffs(d, full.data) : [];
+  diffs.forEach(f => lc.add(f));
+  const diffRows = [...new Set(diffs.map(f => Number(f.match(/\d+/)[0]) + 1))];
+  const title = T(...recordTitle(r));
+  let fl = flagTexts(r.type, d);
+  // Cash book: also compare with the member table of the same sheet (the close-up if there is one).
+  const mt = r.type === 'shg_cash_book' && plan.memberFor[r.id];
+  if (mt) fl = fl.concat(LDP.crossChecks(mt.data, d));
+  const saveBtn = r.confirmed
+    ? `<button class="primary save-btn" type="submit" disabled data-saved="1">✔ ${T('सेव हो चुका', 'Saved')}</button>`
+    : `<button class="primary save-btn" type="submit">✔ ${T('सही है, सेव करें', 'Correct — save')}</button>`;
   return `<form class="record" id="rec-${r.id}" data-id="${r.id}">
     <h2>${title}${r.confirmed ? ` <span class="tag ok">✔ ${T('पुष्टि हुई', 'Confirmed')}</span>` : ''}</h2>
     ${savedId === r.id ? `<p class="saved">${T('सेव हो गया', 'Saved')}</p>` : ''}
-    ${(() => { const fl = flagTexts(r.type, d); return fl.length ? `<ul class="flags">${fl.map(([hi, en]) => `<li>⚠ ${T(esc(hi), esc(en))}</li>`).join('')}</ul>` : ''; })()}
+    ${plan.needsCloseup.has(r.id) ? `<p class="closeup-note">📷 ${T('यह तालिका पूरे पन्ने की फोटो से पढ़ी गई है — पंक्तियाँ खिसक सकती हैं, ध्यान से जाँचें। बेहतर: ऊपर बताए अनुसार सदस्य तालिका की पास से फोटो जोड़ें।',
+      'Read from the whole-page photo — rows may have slipped, check carefully. Better: add a close-up photo of the member table (see above).')}</p>` : ''}
+    ${diffRows.length ? `<p class="closeup-note">🔍 ${T(`पास वाली और पूरे पन्ने वाली फोटो में ये पंक्तियाँ अलग पढ़ी गईं: ${diffRows.join(', ')}। पीले खाने रजिस्टर से मिलाएँ।`,
+      `The close-up and the whole-page photo were read differently in rows ${diffRows.join(', ')}. Check the yellow cells against the register.`)}</p>` : ''}
+    ${fl.length ? `<ul class="flags">${fl.map(([hi, en]) => `<li>⚠ ${T(esc(hi), esc(en))}</li>`).join('')}</ul>` : ''}
     ${r.type === 'clf_loan_repayment' ? '' : `<div class="row2">
       <label>${T('तारीख', 'Date')} ${field('meeting_date', d.meeting_date, lc)}</label>
       <label>${T('बैठक संख्या', 'Meeting no.')} ${field('meeting_number', d.meeting_number, lc, 'num')}</label>
     </div>`}
     ${FORMS[r.type] ? FORMS[r.type](d, lc) : ''}
-    <button class="primary" type="submit">${r.confirmed ? T('फिर से सेव करें', 'Save again') : '✔ ' + T('सही है, सेव करें', 'Correct — save')}</button>
+    ${saveBtn}
   </form>`;
 }
 
@@ -233,7 +355,8 @@ function duplicatePhotos() {
   const sig = r => {
     const d = r.data || {};
     const body = {
-      meeting_attendance_table: () => (d.members || []).map(m => [m.serial_number, m.total_savings]),
+      meeting_attendance_table: () => (d.members || []).map(m => [m.serial_number, m.attendance, m.savings, m.total_savings, m.row_total]),
+      shg_cash_book: () => (d.lines || []).map(l => [l.code, l.amount]),
       meeting_minutes: () => [d.financial_summary, d.members_present],
       clf_attendance: () => (d.vos || []).map(v => [v.serial, v.present]).concat((d.staff || []).map(m => m.name)),
       clf_minutes: () => d.agenda_items_hi,
@@ -243,6 +366,7 @@ function duplicatePhotos() {
   };
   const seen = {}, dups = {};
   for (const r of records) {
+    if (plan.superseded[r.id]) continue;   // whole-sheet member table replaced by its close-up
     const k = sig(r);
     if (seen[k] && seen[k] !== r.photo_id) { dups[r.photo_id] = seen[k]; dups[seen[k]] = dups[seen[k]] || r.photo_id; }
     else seen[k] = seen[k] || r.photo_id;
@@ -291,8 +415,10 @@ async function load(savedId) {
   if (!s.data) { main.innerHTML = `<p class="error">${T('बैठक नहीं मिली।', 'Meeting not found.')}</p>`; return; }
   photos = (ph.data || []).filter(p => !p.removed_at);
   const live = new Set(photos.map(p => p.id));
-  records = (rec.data || []).filter(r => live.has(r.photo_id));
+  records = prepareRecords((rec.data || []).filter(r => live.has(r.photo_id)));
+  plan = ldpPlan(records);
   sub = s.data;
+  if (sub.removed_at) { main.innerHTML = removedMessage(); return; }
   clf = null;
   if (isClf(sub) && sub.clf_id) {
     const { data } = await sb.from('clfs').select('*').eq('id', sub.clf_id).maybeSingle();
@@ -309,6 +435,7 @@ async function load(savedId) {
   const dups = duplicatePhotos();
   const photoNo = id => photos.findIndex(p => p.id === id) + 1;
   const pending = photos.some(p => p.status === 'queued' || p.status === 'processing');
+  const needClose = !pending && plan.needsCloseup.size > 0;
   main.innerHTML = `
     <h1>${levelTag(sub)} ${esc(groupName(sub))}</h1>
     <p class="meta">${sub.vo_name ? 'VO: ' + esc(sub.vo_name) + ' · ' : ''}${isClf(sub) ? 'MBK' : 'CM'}: ${esc(sub.cm_name)} ·
@@ -316,6 +443,7 @@ async function load(savedId) {
     ${sub.notes ? `<p class="hint">${esc(sub.notes)}</p>` : ''}
     <div class="meta-actions">
       <button type="button" class="small-btn" onclick="toggleDetails()">✏️ ${T('विवरण बदलें', 'Edit details')}</button>
+      <button type="button" class="small-btn remove-btn" onclick="deleteMeeting()">🗑 ${T('बैठक हटाएँ', 'Delete meeting')}</button>
     </div>
     <form id="details-form" class="card details-form" hidden onsubmit="saveDetails(event)">
       <label>${T('आपका नाम', 'Your name')} (${isClf(sub) ? 'MBK' : 'CM'}) <input name="cm_name" required value="${esc(sub.cm_name)}"></label>
@@ -332,6 +460,12 @@ async function load(savedId) {
     ${pending ? `<p class="banner">⏳ ${T('फोटो पढ़ी जा रही हैं… यह पेज अपने आप अपडेट होगा (हर फोटो में लगभग 1 मिनट)।',
       'Reading photos… this page updates by itself (about 1 minute per photo).')}</p>` : ''}
     ${voListBox(pending)}
+    ${needClose ? `<div class="closeup-box">
+      <strong>📒 ${T('LDP पन्ना मिला — अब सदस्य तालिका की पास से फोटो लें', 'LDP sheet found — now take a close-up of the member table')}</strong>
+      <p>${T("ऊपर की तालिका: शीर्षक से 'कुल' वाली पंक्ति तक, बाईं ओर 1–15 नंबर और दाईं ओर कुल (₹) कॉलम भी। इससे नाम और रकम सही पंक्ति में पढ़े जाते हैं।",
+        "The top table: from the headings to the 'कुल' row, with the numbers 1–15 on the left and the कुल (₹) column on the right. This keeps names and amounts on the right rows.")}</p>
+      <button type="button" onclick="document.getElementById('add-camera').click()">📷 ${T('पास से फोटो लें', 'Take close-up')}</button>
+    </div>` : ''}
     <p class="legend">${T('<span class="unsure-sample">पीला</span> = पक्का नहीं, जाँचें',
       '<span class="unsure-sample">yellow</span> = unsure, please check')} ·
       ${T('<span class="mismatch-sample">लाल</span> = जोड़ नहीं मिलता', '<span class="mismatch-sample">red</span> = totals don\'t add up')}</p>
@@ -345,7 +479,10 @@ async function load(savedId) {
         ${dups[p.id] ? `<p class="dup-warning">⚠ ${T(`यह फोटो ${photoNo(dups[p.id])} जैसी लग रही है। अगर एक ही पेज दो बार भेजा है, तो एक फोटो हटाएँ।`,
           `This looks the same as photo ${photoNo(dups[p.id])}. If the same page was sent twice, remove one.`)}</p>` : ''}
         <div class="meta-actions"><button type="button" class="small-btn remove-btn" onclick="removePhoto('${p.id}', ${i + 1})">🗑 ${T('यह फोटो हटाएँ', 'Remove this photo')}</button></div>
-        ${recs.map(r => recordForm(r, savedId)).join('')}
+        ${recs.map(r => plan.superseded[r.id]
+          ? `<p class="replaced-note">✔ ${T(`इस फोटो की सदस्य तालिका की जगह पास वाली फोटो (फोटो ${photoNo(plan.superseded[r.id].photo_id)}) की तालिका ली गई है।`,
+              `The member table of this photo is replaced by the close-up (photo ${photoNo(plan.superseded[r.id].photo_id)}).`)}</p>`
+          : recordForm(r, savedId)).join('')}
       </section>`;
     }).join('')}
     <section class="card">
@@ -353,21 +490,37 @@ async function load(savedId) {
       <p class="hint">${T('इसी बैठक में नई फोटो जोड़ें (जैसे धुंधली फोटो की जगह)।', 'Add photos to this same meeting (e.g. to replace a blurry one).')}</p>
       <div class="photo-buttons">
         <label class="button">📷 ${T('फोटो लें', 'Take photo')}
-          <input id="add-camera" type="file" accept="image/*" capture="environment" hidden onchange="addPhotos(this)">
+          <input id="add-camera" type="file" accept="image/*" capture="environment" hidden onchange="choosePhotos(this)">
         </label>
         <label class="button">🖼️ ${T('गैलरी से', 'From gallery')}
-          <input id="add-gallery" type="file" accept="image/*" multiple hidden onchange="addPhotos(this)">
+          <input id="add-gallery" type="file" accept="image/*" multiple hidden onchange="choosePhotos(this)">
         </label>
       </div>
+      <div id="add-previews" class="previews"></div>
+      <p id="add-count" class="hint"></p>
+      <button id="add-send" type="button" class="primary" hidden onclick="sendPhotos()">${T('फोटो भेजें', 'Send photos')}</button>
       <p id="add-status" class="hint"></p>
     </section>
     <p><a class="button" href="index.html">+ ${T('नई बैठक', 'New meeting')}</a></p>`;
 
   document.getElementById('vo-list-form')?.addEventListener('submit', confirmVoList);
   document.querySelectorAll('form.record').forEach(f => {
-    f.addEventListener('input', () => { dirty = true; });
+    f.addEventListener('input', () => {
+      dirty = true;
+      updateSums(f);
+      // A saved table shows "Saved"; the button comes back only after a change.
+      const b = f.querySelector('.save-btn[data-saved]');
+      if (b) { b.disabled = false; b.removeAttribute('data-saved'); b.innerHTML = '✔ ' + T('बदलाव सेव करें', 'Save changes'); }
+    });
+    f.addEventListener('change', () => updateSums(f));
     f.addEventListener('submit', saveRecord);
+    updateSums(f);
   });
+  // The page is redrawn when photos finish reading; photos chosen but not yet sent are kept.
+  const waiting = addPicker && !addPicker.isLocked() ? [...addPicker.items] : [];
+  addPicker = makePicker(document.getElementById('add-previews'), document.getElementById('add-count'),
+    items => { document.getElementById('add-send').hidden = !items.length; });
+  if (waiting.length) addPicker.add(waiting);
   dirty = false;
   if (savedId) document.getElementById('rec-' + savedId)?.scrollIntoView();
 }
@@ -405,6 +558,27 @@ async function saveDetails(ev) {
   await load();
 }
 
+// ─── Delete a whole meeting (hidden, not erased; the team can bring it back) ───
+async function deleteMeeting() {
+  if (!confirm(LT('पूरी बैठक हटाएँ? इसकी सभी फोटो और तालिकाएँ "मेरी बैठकें" और डाउनलोड से हट जाएँगी।',
+    'Delete this whole meeting? All its photos and tables will disappear from "My meetings" and the downloads.'))) return;
+  const { data: { session } } = await sb.auth.getSession();
+  const { error } = await sb.from('submissions')
+    .update({ removed_at: new Date().toISOString(), removed_by: session.user.id }).eq('id', sid);
+  if (error) { alert(LT('हटा नहीं पाए: ', 'Could not delete: ') + error.message); return; }
+  location.href = 'mine.html';
+}
+function removedMessage() {
+  return `<p class="banner">🗑 ${T('यह बैठक हटा दी गई है।', 'This meeting has been deleted.')} (${fmtTime(sub.removed_at)})</p>
+    <p class="team-only"><button type="button" onclick="restoreMeeting()">${T('बैठक वापस लाएँ', 'Restore meeting')}</button></p>
+    <p><a class="button" href="mine.html">${T('मेरी बैठकें', 'My meetings')}</a></p>`;
+}
+async function restoreMeeting() {
+  const { error } = await sb.from('submissions').update({ removed_at: null, removed_by: null }).eq('id', sid);
+  if (error) { alert(error.message); return; }
+  await load();
+}
+
 // ─── Remove a photo (hidden with its tables; the team can bring it back) ───
 async function removePhoto(photoId, no) {
   if (!confirm(LT(`फोटो ${no} और उसकी तालिकाएँ हटाएँ?`, `Remove photo ${no} and its tables?`))) return;
@@ -431,20 +605,56 @@ function applyEdits(type, old, form) {
   if (type.startsWith('clf_')) return applyClfEdits(type, data, g, checked);
   data.meeting_date = textVal(g('meeting_date'));
   data.meeting_number = numVal(g('meeting_number'));
+  // Amounts: blank = 0, as the reader returns them.
+  const amt = name => numVal(g(name)) ?? 0;
   if (type === 'meeting_attendance_table') {
+    const cols = (data.columns_present || []), others = data.other_headings || [];
+    const zero = () => Object.fromEntries(LDP.MEMBER_COLS.map(([k]) => [k, 0]));
+    const oldMembers = old.members || [];
     data.members = [];
     for (let i = 0; i < Number(g('n_members')); i++) {
       const p = `members[${i}].`;
       const name = textVal(g(p + 'name')), name_hi = textVal(g(p + 'name_hi'));
       if ((!name && !name_hi) || checked(p + 'delete')) continue;
-      data.members.push({
-        serial_number: numVal(g(p + 'serial_number')), name, name_hi,
-        attendance: textVal(g(p + 'attendance')),
-        previous_savings: numVal(g(p + 'previous_savings')),
-        today_savings: numVal(g(p + 'today_savings')),
-        total_savings: numVal(g(p + 'total_savings')),
-      });
+      // Start from the row as read (keeps the written serial number and any hidden columns).
+      const m = { serial_number: 0, ...zero(), other_amounts: [], ...(oldMembers[i] || {}) };
+      m.name = name || ''; m.name_hi = name_hi || '';
+      m.attendance = g(p + 'attendance');
+      for (const k of cols) m[k] = amt(p + k);
+      m.other_amounts = others.map((_, j) => amt(`${p}other_amounts[${j}]`));
+      data.members.push(m);
     }
+    const t = { ...zero(), other_amounts: [], ...(old.totals_row || {}) };
+    t.present_count = amt('totals_row.present_count');
+    for (const k of cols) t[k] = amt('totals_row.' + k);
+    t.other_amounts = others.map((_, j) => amt(`totals_row.other_amounts[${j}]`));
+    data.totals_row = t;
+    if (form.elements.n_new_loans) {
+      const oldLoans = old.new_loans || [];
+      data.new_loans = [];
+      for (let i = 0; i < Number(g('n_new_loans')); i++) {
+        const p = `new_loans[${i}].`;
+        const name = textVal(g(p + 'member_name')), name_hi = textVal(g(p + 'member_name_hi'));
+        if ((!name && !name_hi) || checked(p + 'delete')) continue;
+        const l = { serial_number: 0, purpose: '', purpose_hi: '', loan_type_hi: '', amount: 0, other: 0, total: 0,
+                    instalments: 0, instalment_amount: 0, ...(oldLoans[i] || {}) };
+        Object.assign(l, { member_name: name || '', member_name_hi: name_hi || '',
+          purpose: (textVal(g(p + 'purpose')) || ''), purpose_hi: (textVal(g(p + 'purpose_hi')) || ''),
+          loan_type_hi: (textVal(g(p + 'loan_type_hi')) || ''), amount: amt(p + 'amount'),
+          instalments: amt(p + 'instalments'), instalment_amount: amt(p + 'instalment_amount') });
+        data.new_loans.push(l);
+      }
+    }
+  } else if (type === 'shg_cash_book') {
+    data.lines = [];
+    for (let i = 0; i < Number(g('n_lines')); i++) {
+      const p = `lines[${i}].`, code = g(p + 'code');
+      const text = (g(p + 'written_text_hi') || '').trim(), amount = numVal(g(p + 'amount'));
+      if (!code || checked(p + 'delete') || (amount === null && !text)) continue;
+      data.lines.push({ code, written_text_hi: text, amount: amount ?? 0 });
+    }
+    data.totals = {};
+    for (const [, key] of LDP.SECTIONS) data.totals[key] = amt('totals.' + key);
   } else {
     data.members_present = numVal(g('members_present'));
     data.members_absent = numVal(g('members_absent'));
@@ -604,20 +814,34 @@ async function saveRecord(ev) {
   await load(r.id);
 }
 
-async function addPhotos(input) {
-  const files = [...input.files];
+// Photos added on this page: shown first (crop / rotate / remove), sent with "Send photos".
+let addPicker = null;
+function choosePhotos(input) {
+  addPicker.add([...input.files]);
   input.value = '';
+  document.getElementById('add-send').scrollIntoView({ block: 'nearest' });
+}
+async function sendPhotos() {
+  const files = [...addPicker.items];
   if (!files.length) return;
+  document.getElementById('add-send').disabled = true;
+  addPicker.lock();
   const status = document.getElementById('add-status');
-  let next = Math.max(0, ...photos.map(p => p.page_no || 0)) + 1;
+  let next = Math.max(0, ...photos.map(p => p.page_no || 0)) + 1, sent = 0;
   try {
     for (let i = 0; i < files.length; i++) {
       status.textContent = LT(`फोटो भेज रहे हैं: ${i + 1} / ${files.length}…`, `Uploading photo ${i + 1} of ${files.length}…`);
       await uploadPhoto(sid, files[i], next++);
+      sent++;
     }
   } catch (err) {
     console.error(err);
-    status.textContent = LT('भेजने में दिक्कत — सिग्नल आने पर फिर से कोशिश करें।', 'Upload problem — please try again when you have signal.');
+    // Keep the photos not yet sent on screen, so "Send" can be pressed again.
+    addPicker.items.splice(0, sent);
+    addPicker.unlock();
+    document.getElementById('add-send').disabled = false;
+    status.textContent = LT('भेजने में दिक्कत — सिग्नल आने पर फिर से "फोटो भेजें" दबाएँ।', 'Upload problem — press "Send photos" again when you have signal.');
+    if (sent) poll();   // the photos already sent start reading; the rest stay chosen
     return;
   }
   await load();

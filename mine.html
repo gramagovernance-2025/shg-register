@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>मेरी बैठकें — जीविका रजिस्टर</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="partners"><img src="partners_logo.jpg" alt="GRAMA and JEEViKA"></div>
+  <header>
+    <a class="brand" href="index.html"><span class="l-hi">जीविका रजिस्टर</span><span class="l-en">JEEViKA Register</span></a>
+    <nav id="nav" hidden>
+      <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
+      <a href="mine.html"><span class="l-hi">मेरी बैठकें</span><span class="l-en">My meetings</span></a>
+      <a class="team-only" href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
+      <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
+      <button class="linklike team-only" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
+      <a class="guest-only" href="login.html"><span class="l-hi">टीम</span><span class="l-en">Team</span></a>
+    </nav>
+  </header>
+  <main>
+    <h1><span class="l-hi">मेरी बैठकें</span><span class="l-en">My meetings</span></h1>
+    <p class="hint"><span class="l-hi">इस फोन से भेजी गई सभी बैठकें। किसी बैठक पर टैप करके तालिकाएँ देखें और ठीक करें।</span>
+      <span class="l-en">All meetings sent from this phone. Tap a meeting to see and correct its tables.</span></p>
+    <input id="search" type="search" placeholder="🔍" autocomplete="off">
+    <div id="list"><p class="loading"><span class="l-hi">लोड हो रहा है…</span><span class="l-en">Loading…</span></p></div>
+  </main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="supabase/functions/process-photo/ldp.js"></script>
+<script src="app.js"></script>
+<script>
+let meetings = [], plan = { superseded: {} };
+
+function render() {
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  const list = meetings.filter(s => !q || [groupName(s), s.cm_name, s.vo_name, s.meeting_number, fmtDate(s.meeting_date)]
+    .some(v => String(v || '').toLowerCase().includes(q)));
+  document.getElementById('list').innerHTML = list.length ? list.map(s => {
+    const ph = (s.photos || []).filter(p => !p.removed_at);
+    const live = new Set(ph.map(p => p.id));
+    // Tables a CM has to check (a whole-sheet member table replaced by its close-up does not count)
+    const recs = (s.records || []).filter(r => live.has(r.photo_id) && !plan.superseded[r.id]);
+    const done = recs.filter(r => r.confirmed).length;
+    const pending = ph.filter(p => p.status === 'queued' || p.status === 'processing').length;
+    const retake = ph.filter(p => p.status === 'retake' || p.status === 'error').length;
+    const flagged = recs.filter(r => !r.confirmed && (r.flags || []).length).length;
+    const state = pending ? `⏳ ${T('पढ़ रहे हैं', 'reading')}`
+      : recs.length && done === recs.length ? `<span class="ok-text">✔ ${T('सब सेव', 'all saved')}</span>`
+      : recs.length ? `<span class="todo-text">${T(`${recs.length - done} तालिका जाँचनी बाकी`, `${recs.length - done} table(s) to check`)}</span>` : '';
+    return `<a class="meeting-item" href="meeting.html?id=${s.id}">
+      <strong>${levelTag(s)} ${esc(groupName(s))}</strong> · ${fmtDate(s.meeting_date)}${s.meeting_number ? ' · #' + esc(s.meeting_number) : ''}<br>
+      <small>${ph.length} ${T('फोटो', 'photos')} · ${T(`${done} / ${recs.length} तालिका सेव`, `${done} / ${recs.length} tables saved`)}
+        ${flagged ? ' · ⚠ ' + flagged : ''}${retake ? ` · <span class="error">📷 ${retake} ${T('दोबारा लें', 'retake')}</span>` : ''}
+        · ${T('भेजा', 'sent')} ${fmtTime(s.created_at)}</small><br>${state}
+    </a>`;
+  }).join('') : `<p class="hint">${meetings.length ? T('कोई बैठक नहीं मिली।', 'No meeting matches.')
+      : T('इस फोन से अभी कोई बैठक नहीं भेजी गई।', 'No meetings have been sent from this phone yet.')}</p>`;
+}
+
+(async function () {
+  const { user } = await requireLogin();
+  const { data, error } = await sb.from('submissions')
+    .select('id, level, cm_name, vo_name, shg_name, clf_name, meeting_date, meeting_number, created_at, ' +
+            'photos(id, status, removed_at), records(id, submission_id, photo_id, type, data, flags, confirmed)')
+    .eq('created_by', user.id).is('removed_at', null)
+    .order('created_at', { ascending: false }).limit(500);
+  if (error) {
+    document.getElementById('list').innerHTML = `<p class="error">${T('लोड नहीं हुआ', 'Could not load')}: ${esc(error.message)}</p>`;
+    return;
+  }
+  meetings = data || [];
+  plan = ldpPlan(prepareRecords(meetings.flatMap(s => s.records || [])));
+  render();
+  document.getElementById('search').addEventListener('input', render);
+})();
+</script>
+</body>
+</html>

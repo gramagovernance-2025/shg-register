@@ -147,3 +147,56 @@ table.loan td:first-child { white-space: nowrap; }
 table.loan td:first-child input.tiny { width: 3em; min-width: 0; display: inline-block; }
 table.loan td:first-child input.name { width: 8em; min-width: 0; display: inline-block; }
 #level-filter { width: auto; }
+
+/* ─── 9 Dec 2026: LDP register, crop/rotate, my meetings ─── */
+/* Photo previews: remove (✕) and crop/rotate (✂️) */
+.preview img { width: 110px; height: 146px; }
+.preview .preview-x { position: absolute; top: 2px; right: 2px; padding: 2px 8px; }
+.preview .preview-crop { position: absolute; left: 2px; right: 2px; bottom: 2px; padding: 4px 2px; font-size: .72em; line-height: 1.2; }
+
+/* Full-screen crop / rotate editor */
+body.editing { overflow: hidden; }
+.editor { position: fixed; inset: 0; z-index: 100; background: #111; display: flex; flex-direction: column; color: #fff; }
+.editor-top, .editor-bottom { display: flex; gap: 8px; padding: 8px; }
+.editor-top button { flex: 1; background: #333; color: #fff; border-color: #666; font-size: .9em; padding: 10px 4px; }
+.editor-bottom button { flex: 1; margin: 0; }
+.editor-bottom button:not(.primary) { background: #333; color: #fff; border-color: #666; }
+.editor-stage { flex: 1; min-height: 0; position: relative; }
+.editor-stage canvas { position: absolute; inset: 0; touch-action: none; }
+.editor-hint { margin: 0; padding: 0 10px; text-align: center; font-size: .9em; color: #ddd; }
+
+/* Member table and cash book */
+table.edit td.rowno { color: #5b6475; font-weight: 600; text-align: center; width: 2em; }
+table.edit input.num { width: 6em; min-width: 0; }
+table.edit.members td:nth-child(2) { min-width: 150px; }
+tr.sum-row td { font-weight: 700; }
+tr.sum-row.written td { border-top: 2px solid #2f5d50; background: #f3f7f5; }
+tr.sum-row.calc td { color: #5b6475; background: #f8f9fb; }
+td.sum-ok { color: #1e7a3c !important; }
+td.sum-ok::after { content: ' ✓'; }
+td.sum-bad { background: #ffd9d6 !important; color: #8a1c14 !important; }
+table.cash select { margin: 0 0 4px; padding: 6px; font-size: .9em; }
+table.cash input.note { font-size: .85em; padding: 4px 6px; color: #5b6475; }
+table.cash td:first-child { min-width: 210px; }
+.closeup-box { background: #fdf3e6; border: 2px solid #e67e22; border-radius: 10px; padding: 12px; margin: 10px 0 16px; }
+.closeup-box p { margin: 6px 0 10px; }
+.closeup-box button { width: 100%; border-color: #e67e22; color: #a0520c; }
+.closeup-note { background: #fff4d6; border: 1px solid #f0c96a; border-radius: 6px; padding: 6px 8px; font-size: .92em; }
+.replaced-note { color: #1e7a3c; background: #eef6f1; border-radius: 6px; padding: 6px 8px; font-size: .92em; }
+.ldp-tip { color: #a0520c; }
+.save-btn[disabled][data-saved] { opacity: 1; background: #e8f1ee; color: #1e7a3c; border-color: #b9d6c9; }
+
+/* My meetings */
+#search { margin-bottom: 10px; }
+.meeting-item { display: block; background: #fff; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px;
+                box-shadow: 0 1px 3px rgba(0,0,0,.08); color: inherit; text-decoration: none; }
+.meeting-item small { color: #5b6475; }
+.ok-text { color: #1e7a3c; font-weight: 600; }
+.todo-text { color: #a0520c; font-weight: 600; }
+/* Member table: number + name stay visible while scrolling sideways to the amounts */
+table.members td.rowno, table.members th:first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
+table.members td:nth-child(2), table.members th:nth-child(2) { position: sticky; left: 2em; background: #fff; z-index: 1; box-shadow: 2px 0 0 #e3e6eb; }
+table.members tr.mismatch td.rowno, table.members tr.mismatch td:nth-child(2) { background: #ffd9d6; }
+table.members tr.sum-row.written td:nth-child(-n+2) { background: #f3f7f5; }
+table.members tr.sum-row.calc td:nth-child(-n+2) { background: #f8f9fb; }
+@media (max-width: 520px) { table.edit.members td:nth-child(2) { min-width: 120px; } table.edit.members input.name { min-width: 110px; } }

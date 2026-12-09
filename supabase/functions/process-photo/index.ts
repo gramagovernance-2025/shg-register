@@ -1,5 +1,8 @@
 // Reads one uploaded register photo with Claude and saves the extracted records.
-// SHG meetings: attendance table and/or meeting minutes (incl. loans).
+// SHG meetings: member table and/or meeting minutes (incl. loans). The printed LDP sheet
+// (लेन-देन प्रपत्र) gives two tables from one photo: the member table and the cash / bank book.
+// A close-up photo of the member table is marked as such; the website then uses it instead of
+// the member table read from the whole-sheet photo.
 // CLF meetings: VO attendance, minutes/agenda, loan repayments from VOs. A CLF's
 // VO list is drafted from its first attendance pages, confirmed once by the MBK,
 // and then used to name the rows of every loan page.
@@ -15,7 +18,7 @@
 import Anthropic from "npm:@anthropic-ai/sdk@1.17.0";
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import {
-  ATTENDANCE_PROMPT, ATTENDANCE_SCHEMA, CLASSIFY_PROMPT, CLASSIFY_SCHEMA,
+  ATTENDANCE_PROMPT, ATTENDANCE_SCHEMA, CASH_BOOK_PROMPT, CASH_BOOK_SCHEMA, CLASSIFY_PROMPT, CLASSIFY_SCHEMA,
   computeFlags, MINUTES_PROMPT, MINUTES_SCHEMA,
 } from "./prompts.ts";
 import {
@@ -44,6 +47,7 @@ type Extract = Record<string, { prompt: string; schema: Record<string, unknown> 
 const EXTRACT_SHG: Extract = {
   meeting_attendance_table: { prompt: ATTENDANCE_PROMPT, schema: ATTENDANCE_SCHEMA },
   meeting_minutes: { prompt: MINUTES_PROMPT, schema: MINUTES_SCHEMA },
+  shg_cash_book: { prompt: CASH_BOOK_PROMPT, schema: CASH_BOOK_SCHEMA },
 };
 function extractClf(voList: Vo[] | null): Extract {
   return {
@@ -132,7 +136,10 @@ async function processPhoto(admin: any, photo: any, meeting: { level?: string; c
       : await askClaude(client, image, CLASSIFY_PROMPT, CLASSIFY_SCHEMA, usage);
     // deno-lint-ignore no-explicit-any
     const pages = (seen.pages as any[]) ?? [];
-    const types = [...new Set(pages.map((p) => p.type))].filter((t) => t in EXTRACT);
+    let types = [...new Set(pages.map((p) => p.type))].filter((t) => t in EXTRACT);
+    // LDP sheet: a close-up of the member table gives no cash book (that comes from the whole-sheet photo).
+    const ldpPhoto = isClf ? "none" : String(seen.ldp_photo ?? "none");
+    if (ldpPhoto === "member_table_closeup") types = types.filter((t) => t !== "shg_cash_book");
 
     // Unreadable photo, or no meeting page on it: ask for a retake and skip
     // the (more expensive) extraction.
@@ -158,6 +165,7 @@ async function processPhoto(admin: any, photo: any, meeting: { level?: string; c
     for (const r of extracted) {
       // deno-lint-ignore no-explicit-any
       const d = r.data as any;
+      if (r.type === "meeting_attendance_table") d.photo_view = ldpPhoto;
       if (r.type === "clf_loan_repayment") {
         d.vo_list_used = !!confirmedList;
         for (const row of confirmedList ? d.rows ?? [] : []) {

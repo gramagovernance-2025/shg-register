@@ -12,6 +12,7 @@
     <a class="brand" href="index.html"><span class="l-hi">जीविका रजिस्टर</span><span class="l-en">JEEViKA Register</span></a>
     <nav id="nav" hidden>
       <a href="index.html"><span class="l-hi">नया</span><span class="l-en">New</span></a>
+      <a href="mine.html"><span class="l-hi">मेरी बैठकें</span><span class="l-en">My meetings</span></a>
       <a class="team-only" href="all.html"><span class="l-hi">सभी</span><span class="l-en">All</span></a>
       <button class="linklike lang-toggle" onclick="toggleLang()"><span class="l-hi">English</span><span class="l-en">हिंदी</span></button>
       <button class="linklike team-only" onclick="logout()"><span class="l-hi">बाहर</span><span class="l-en">Log out</span></button>
@@ -37,6 +38,7 @@
       <button class="button" onclick="exportCsv('attendance')"><span class="l-hi">उपस्थिति</span><span class="l-en">Attendance</span></button>
       <button class="button" onclick="exportCsv('minutes')"><span class="l-hi">कार्यवाही</span><span class="l-en">Minutes</span></button>
       <button class="button" onclick="exportCsv('loans')"><span class="l-hi">ऋण</span><span class="l-en">Loans</span></button>
+      <button class="button" onclick="exportCsv('cash_book')"><span class="l-hi">नकद / बैंक बही (LDP)</span><span class="l-en">Cash / bank book (LDP)</span></button>
       <br><span class="l-hi">CLF:</span><span class="l-en">CLF:</span>
       <button class="button" onclick="exportCsv('clf_attendance')"><span class="l-hi">VO उपस्थिति</span><span class="l-en">VO attendance</span></button>
       <button class="button" onclick="exportCsv('clf_staff')"><span class="l-hi">स्टाफ</span><span class="l-en">Staff</span></button>
@@ -56,6 +58,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
+<script src="supabase/functions/process-photo/ldp.js"></script>
 <script src="app.js"></script>
 <script>
 // Approximate prices per million tokens (input, output), for the cost estimate only.
@@ -63,7 +66,7 @@ const PRICES = {
   'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.10, 0.50],
 };
 
-let subs = [], photos = [], records = [], clfs = [];
+let subs = [], photos = [], records = [], clfs = [], plan = { superseded: {}, memberFor: {} }, removedCount = 0;
 
 // Supabase returns at most 1000 rows per request; fetch in pages.
 async function fetchAll(table, columns) {
@@ -107,17 +110,32 @@ function viewClf(r, d) {
 
 function viewRecord(r) {
   const d = r.data || {};
-  const head = `<p><strong>${T(...(RECORD_TITLES[r.type] || [r.type, r.type]))}</strong>
+  const head = `<p><strong>${T(...recordTitle(r))}</strong>
     · ${T('तारीख', 'Date')}: ${nv(d.meeting_date)}${d.meeting_number ? ' · #' + esc(d.meeting_number) : ''}
     ${r.edited ? ' · ' + T('CM ने सुधारा', 'corrected by CM') : ''}
     ${(r.flags || []).length ? `<br><span class="error">⚠ ${r.flags.map(esc).join('; ')}</span>` : ''}</p>`;
   if (r.type.startsWith('clf_')) return head + viewClf(r, d);
   if (r.type === 'meeting_attendance_table') {
+    const cols = LDP.MEMBER_COLS.filter(([k]) => (d.columns_present || []).includes(k)), others = d.other_headings || [];
+    const tot = d.totals_row || {}, z = v => nv(v === 0 ? '' : v);
+    const loans = d.new_loans || [];
     return head + `<div class="table-wrap"><table class="view">
-      <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>P/A</th><th>${T('पिछला', 'Prev')}</th><th>${T('आज', 'Today')}</th><th>${T('कुल', 'Total')}</th></tr></thead>
-      <tbody>${(d.members || []).map(m => `<tr><td>${nv(m.serial_number)}</td><td>${both(m.name_hi, m.name)}</td>
-        <td>${nv(m.attendance)}</td><td>${nv(m.previous_savings)}</td><td>${nv(m.today_savings)}</td><td>${nv(m.total_savings)}</td></tr>`).join('')}</tbody>
-    </table></div>`;
+      <thead><tr><th>#</th><th>${T('नाम', 'Name')}</th><th>P/A</th>${cols.map(([, hi, en]) => `<th>${T(hi, en)}</th>`).join('')}${others.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${(d.members || []).map((m, i) => `<tr class="${LDP.memberRowBad(d, m) ? 'mismatch' : ''}"><td>${i + 1}</td><td>${both(m.name_hi, m.name)}</td>
+        <td>${nv(m.attendance)}</td>${cols.map(([k]) => `<td>${z(m[k])}</td>`).join('')}${others.map((h, j) => `<td>${z((m.other_amounts || [])[j])}</td>`).join('')}</tr>`).join('')}
+        <tr class="sum-row"><td></td><td>${T('जोड़ (लिखा)', 'Totals (written)')}</td><td>${z(tot.present_count)}</td>${cols.map(([k]) => `<td>${z(tot[k])}</td>`).join('')}${others.map((h, j) => `<td>${z((tot.other_amounts || [])[j])}</td>`).join('')}</tr></tbody>
+    </table></div>
+    ${loans.length ? `<p><strong>${T('नए ऋण', 'New loans')}</strong>: ${loans.map(l => `${both(l.member_name_hi, l.member_name)} ₹${nv(l.amount)} (${both(l.purpose_hi, l.purpose)})`).join('; ')}</p>` : ''}`;
+  }
+  if (r.type === 'shg_cash_book') {
+    const t = d.totals || {}, mt = plan.memberFor[r.id];
+    const cross = mt ? LDP.crossChecks(mt.data, d) : [];
+    return head + (cross.length ? `<p class="error">⚠ ${cross.map(([hi, en]) => T(esc(hi), esc(en))).join('; ')}</p>` : '') +
+      LDP.SECTIONS.map(([prefix, key, hi, en]) => `<p><strong>${T(hi, en)}</strong> · ${T('कुल योग', 'कुल योग')}: ${nv(t[key] || '')}</p>
+        <ul>${(d.lines || []).filter(l => String(l.code).startsWith(prefix + '.')).map(l => {
+          const [, lhi, len] = LDP.lineLabel(l.code);
+          return `<li>${T(esc(lhi), esc(len))}${l.written_text_hi ? ' (' + esc(l.written_text_hi) + ')' : ''}: ₹${nv(l.amount)}</li>`;
+        }).join('') || '<li>—</li>'}</ul>`).join('');
   }
   const f = d.financial_summary || {};
   const hiItems = d.agenda_items_hi || [], enItems = d.agenda_items || [];
@@ -181,6 +199,7 @@ function render() {
     box('बैठकें', 'Meetings', subs.length) + box('फोटो', 'Photos', photos.length) + box('पढ़ी गई फोटो', 'Photos read', read) +
     box('पुष्टि हुए रिकॉर्ड', 'Records confirmed', `${records.filter(r => r.confirmed).length} / ${records.length}`) +
     box('टोकन (इनपुट / आउटपुट)', 'Tokens (in / out)', `${(inTok / 1000).toFixed(0)}k / ${(outTok / 1000).toFixed(0)}k`) +
+    (removedCount ? box('हटाई गई बैठकें', 'Deleted meetings', removedCount) : '') +
     box('अनुमानित API खर्च', 'Est. API cost', '$' + cost.toFixed(2) + (read ? ` <small>(~$${(cost / Math.max(photos.filter(p => p.input_tokens).length, 1)).toFixed(3)}/photo)</small>` : ''));
 }
 
@@ -216,10 +235,19 @@ function exportCsv(kind) {
   for (const r of ordered) {
     const d = r.data || {};
     if (kind === 'attendance' && r.type === 'meeting_attendance_table') {
-      for (const m of d.members || []) out.push({ ...base(r), serial_number: m.serial_number,
-        ...txt('member_name', m.name, m.name_hi),
-        attendance: m.attendance, previous_savings: m.previous_savings, today_savings: m.today_savings,
-        total_savings: m.total_savings });
+      // Columns the page does not have are left empty (not 0). Other notebook columns go
+      // in other_columns as "heading: amount | …". The written totals row comes last.
+      const cols = new Set(d.columns_present || []), others = d.other_headings || [];
+      const row = (m, i, isTotal) => ({ ...base(r), row_type: isTotal ? 'totals_as_written' : 'member',
+        row_no: isTotal ? '' : i + 1, serial_written: isTotal ? '' : (m.serial_number || ''),
+        ...(isTotal ? txt('member_name', 'TOTALS ROW (as written)', 'जोड़ (जैसा लिखा)') : txt('member_name', m.name, m.name_hi)),
+        attendance: isTotal ? (m.present_count || '') : m.attendance,
+        register_format: d.register_format, attendance_style: d.attendance_style, photo_view: d.photo_view || '',
+        ...Object.fromEntries(LDP.MEMBER_COLS.map(([k]) => [k, cols.has(k) ? m[k] : ''])),
+        other_columns: others.map((h, j) => `${h}: ${(m.other_amounts || [])[j] ?? ''}`).join(' | '),
+        row_adds_up: isTotal ? '' : (LDP.memberRowBad(d, m) ? 'no' : 'yes') });
+      (d.members || []).forEach((m, i) => out.push(row(m, i, false)));
+      if (d.totals_row) out.push(row(d.totals_row, 0, true));
     } else if (kind === 'minutes' && r.type === 'meeting_minutes') {
       const f = d.financial_summary || {};
       out.push({ ...base(r), members_present: d.members_present, members_absent: d.members_absent,
@@ -228,9 +256,30 @@ function exportCsv(kind) {
         ...txt('notes', d.raw_notes, d.raw_notes_hi),
         n_loans: (d.loan_transactions || []).length });
     } else if (kind === 'loans' && r.type === 'meeting_minutes') {
-      for (const ln of d.loan_transactions || []) out.push({ ...base(r),
+      // Loans mentioned in the minutes (often requests or approvals, not money paid out)
+      for (const ln of d.loan_transactions || []) out.push({ ...base(r), source: 'minutes',
         ...txt('member_name', ln.member_name, ln.member_name_hi),
-        amount: ln.amount, lender: ln.lender, ...txt('loan_notes', ln.notes, ln.notes_hi) });
+        amount: ln.amount, lender: ln.lender, ...txt('loan_notes', ln.notes, ln.notes_hi),
+        ...txt('purpose', null, null), instalments: '', instalment_amount: '' });
+    } else if (kind === 'loans' && r.type === 'meeting_attendance_table') {
+      // Loans given at the meeting, from the new-loans section of the LDP sheet
+      for (const ln of d.new_loans || []) out.push({ ...base(r), source: 'ldp_new_loans',
+        ...txt('member_name', ln.member_name, ln.member_name_hi),
+        amount: ln.amount, lender: ln.loan_type_hi || '', ...txt('loan_notes', null, null),
+        ...txt('purpose', ln.purpose, ln.purpose_hi), instalments: ln.instalments || '', instalment_amount: ln.instalment_amount || '' });
+    } else if (kind === 'cash_book' && r.type === 'shg_cash_book') {
+      const mt = plan.memberFor[r.id];
+      const cross = (mt ? LDP.crossChecks(mt.data, d) : []).map(([, en]) => en).join('; ');
+      const b = { ...base(r), checks_with_member_table: cross };
+      for (const l of d.lines || []) {
+        const [, lhi, len] = LDP.lineLabel(l.code);
+        out.push({ ...b, section: String(l.code).split('.')[0], line_code: l.code, ...txt('line', len, lhi),
+          written_text_hi: l.written_text_hi || '', amount: l.amount });
+      }
+      for (const [prefix, key, hi, en] of LDP.SECTIONS) {
+        out.push({ ...b, section: prefix, line_code: 'TOTAL_' + key, ...txt('line', `कुल योग as written (${en})`, `कुल योग (${hi})`),
+          written_text_hi: '', amount: (d.totals || {})[key] });
+      }
     } else if (kind === 'clf_attendance' && r.type === 'clf_attendance') {
       for (const v of d.vos || []) out.push({ ...base(r), vo_serial: v.serial, ...txt('vo_name', v.vo_name, v.vo_name_hi),
         ...txt('village', v.village, v.village_hi), present: v.present, ...txt('president', v.president, v.president_hi),
@@ -287,10 +336,16 @@ async function saveClfList(id) {
       fetchAll('records', 'id, submission_id, photo_id, type, data, flags, confirmed, edited, created_at'),
       fetchAll('clfs', '*'),
     ]).then(([a, b, c, d]) => { clfs = d; return [a, b, c]; });
-    // Removed photos (and their tables) are left out everywhere.
-    photos = photos.filter(p => !p.removed_at);
+    // Deleted meetings and removed photos (and their tables) are left out everywhere.
+    removedCount = subs.filter(s => s.removed_at).length;
+    subs = subs.filter(s => !s.removed_at);
+    const liveSubs = new Set(subs.map(s => s.id));
+    photos = photos.filter(p => !p.removed_at && liveSubs.has(p.submission_id));
     const live = new Set(photos.map(p => p.id));
-    records = records.filter(r => live.has(r.photo_id));
+    records = prepareRecords(records.filter(r => live.has(r.photo_id)));
+    // LDP: a whole-sheet member table replaced by its close-up is left out too.
+    plan = ldpPlan(records);
+    records = records.filter(r => !plan.superseded[r.id]);
     subs.sort((a, b) => b.created_at.localeCompare(a.created_at));
     render();
     renderClfLists();

@@ -43,7 +43,9 @@ create table if not exists submissions (
   shg_name text,
   meeting_date date,
   meeting_number text,
-  notes text
+  notes text,
+  removed_at timestamptz,            -- set when the CM deletes the meeting (hidden, not erased)
+  removed_by uuid references auth.users(id)
 );
 
 create table if not exists photos (
@@ -69,7 +71,7 @@ create table if not exists records (
   id uuid primary key default gen_random_uuid(),
   photo_id uuid not null references photos(id) on delete cascade,
   submission_id uuid not null references submissions(id) on delete cascade,
-  type text not null check (type in ('meeting_attendance_table', 'meeting_minutes',
+  type text not null check (type in ('meeting_attendance_table', 'meeting_minutes', 'shg_cash_book',
                                      'clf_attendance', 'clf_minutes', 'clf_loan_repayment')),
   original jsonb not null,     -- exactly what the model returned (never changed)
   data jsonb not null,         -- current values, including CM corrections
@@ -172,6 +174,7 @@ grant select, delete on records to authenticated;
 -- CMs may correct meeting details and remove (hide) photos.
 grant update (cm_name, vo_name, shg_name, meeting_date, meeting_number, notes) on submissions to authenticated;
 grant update (removed_at, removed_by) on photos to authenticated;
+grant update (removed_at, removed_by) on submissions to authenticated;
 -- CMs may only change the correction columns, never the model's original reading.
 grant update (data, flags, confirmed, edited, updated_at, updated_by) on records to authenticated;
 grant execute on function is_member() to authenticated;

@@ -90,14 +90,9 @@ const isNum = v => typeof v === 'number' && Number.isFinite(v);
 
 function computeFlags(type, data) {
   const flags = [];
-  if (type === 'meeting_attendance_table') {
-    for (const m of data.members || []) {
-      const p = m.previous_savings, t = m.today_savings, tot = m.total_savings;
-      if (isNum(p) && isNum(t) && isNum(tot) && p + t !== tot) {
-        flags.push(`${m.name || 'unknown'}: ${p}+${t}=${p + t} ≠ total ${tot}`);
-      }
-    }
-  } else if (type === 'meeting_minutes') {
+  if (type === 'meeting_attendance_table') return LDP.memberChecks(LDP.normalizeMember(data)).map(([, en]) => en);
+  if (type === 'shg_cash_book') return LDP.cashChecks(data).map(([, en]) => en);
+  if (type === 'meeting_minutes') {
     const f = data.financial_summary || {};
     const o = f.opening_savings, t = f.today_collection, c = f.closing_balance;
     if (isNum(o) && isNum(t) && isNum(c) && o + t !== c) flags.push(`financial: ${o}+${t}=${o + t} ≠ closing ${c}`);
@@ -117,11 +112,24 @@ const CLF_LOAN_COLS = [
   ['bk_contribution', 'BK अंशदान', 'BK contribution'], ['vrf', 'VRF', 'VRF'], ['penalty', 'दण्ड', 'Penalty'],
 ];
 const RECORD_TITLES = {
-  meeting_attendance_table: ['उपस्थिति और बचत', 'Attendance &amp; savings'],
+  meeting_attendance_table: ['सदस्य तालिका', 'Member table'],
   meeting_minutes: ['बैठक कार्यवाही', 'Meeting minutes'],
+  shg_cash_book: ['नकद / बैंक बही (LDP)', 'Cash / bank book (LDP)'],
   clf_attendance: ['VO उपस्थिति', 'VO attendance'],
   clf_minutes: ['कार्यवाही / एजेंडा', 'Minutes / agenda'],
   clf_loan_repayment: ['ऋण वापसी (VO से प्राप्त)', 'Loan repayments from VOs'],
+};
+// Member tables come in three formats; the title says which.
+const FORMAT_TITLES = {
+  printed_sheet: ['सदस्य तालिका (LDP)', 'Member table (LDP)'],
+  handwritten_table: ['सदस्य तालिका (कॉपी)', 'Member table (notebook)'],
+  name_list: ['उपस्थित सदस्यों की सूची', 'List of members present'],
+};
+const recordTitle = r => (r.type === 'meeting_attendance_table' && FORMAT_TITLES[(r.data || {}).register_format])
+  || RECORD_TITLES[r.type] || [r.type, r.type];
+const ATTENDANCE_STYLES = {
+  pa_marks: ['P / A', 'P / A'], tick_cross: ['✓ / ✗', '✓ / ✗'], signature: ['हस्ताक्षर', 'signatures'],
+  present_list: ['सिर्फ उपस्थित के नाम', 'names of those present'], none: ['नहीं लिखी', 'not shown'],
 };
 const isClf = s => s && s.level === 'clf';
 const groupName = s => (isClf(s) ? s.clf_name : s.shg_name) || '';
@@ -218,15 +226,9 @@ function rememberMeeting(id) {
 // ─── Arithmetic warnings in both languages, for display: [[hindi, english], ...] ───
 function flagTexts(type, data) {
   const out = [];
-  if (type === 'meeting_attendance_table') {
-    for (const m of data.members || []) {
-      const p = m.previous_savings, t = m.today_savings, tot = m.total_savings;
-      if (isNum(p) && isNum(t) && isNum(tot) && p + t !== tot) {
-        out.push([`${m.name_hi || m.name || '?'}: ${p} + ${t} = ${p + t}, पर कुल ${tot} लिखा है`,
-                  `${m.name || m.name_hi || '?'}: ${p} + ${t} = ${p + t}, but total says ${tot}`]);
-      }
-    }
-  } else if (type === 'meeting_minutes') {
+  if (type === 'meeting_attendance_table') return LDP.memberChecks(LDP.normalizeMember(data));
+  if (type === 'shg_cash_book') return LDP.cashChecks(data);
+  if (type === 'meeting_minutes') {
     const f = data.financial_summary || {};
     const o = f.opening_savings, t = f.today_collection, c = f.closing_balance;
     if (isNum(o) && isNum(t) && isNum(c) && o + t !== c) {
@@ -252,4 +254,228 @@ function downloadCsv(name, rows) {
   const d = new Date();
   a.download = `${name}_${d.toISOString().slice(0, 16).replace(/[-:T]/g, '')}.csv`;
   a.click();
+}
+
+// ─── Records as the website uses them ───
+// Older member tables are converted to the current format (see ldp.js).
+function prepareRecords(recs) {
+  for (const r of recs) if (r.type === 'meeting_attendance_table') r.data = LDP.normalizeMember(r.data);
+  return recs;
+}
+
+// Dates as written by the reader: "14/9/2026" and "14/09/2026" are the same date.
+function normDate(d) {
+  const m = String(d || '').match(/(\d{1,2})\D(\d{1,2})\D(\d{2,4})/);
+  if (!m) return '';
+  const y = m[3].length === 2 ? '20' + m[3] : m[3];
+  return `${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}/${y}`;
+}
+
+// ─── LDP register: two photos of one sheet ───
+// The whole-sheet photo gives the member table and the cash book; a close-up of the member
+// table (read more reliably) replaces the member table of the whole-sheet photo. Pairs are
+// matched within a meeting: same date, or a date missing on one of them.
+// Returns { superseded: {recordId: closeupRecord}, closeupOf: {closeupId: wholeSheetRecord},
+//           needsCloseup: Set(recordId), memberFor: {cashRecordId: memberRecord} }
+function ldpPlan(recs) {
+  const plan = { superseded: {}, closeupOf: {}, needsCloseup: new Set(), memberFor: {} };
+  const bySub = {};
+  for (const r of recs) (bySub[r.submission_id] = bySub[r.submission_id] || []).push(r);
+  for (const list of Object.values(bySub)) {
+    const att = list.filter(r => r.type === 'meeting_attendance_table');
+    const closeups = att.filter(r => r.data && r.data.photo_view === 'member_table_closeup');
+    const fulls = att.filter(r => r.data && r.data.photo_view === 'whole_sheet');
+    const used = new Set(), date = r => normDate(r.data.meeting_date);
+    const take = (f, sameDateOnly) => closeups.find(c => !used.has(c.id) &&
+      (sameDateOnly ? date(c) && date(c) === date(f) : !date(c) || !date(f) || date(c) === date(f)));
+    for (const pass of [true, false]) {
+      for (const f of fulls) {
+        if (plan.superseded[f.id]) continue;
+        const c = take(f, pass);
+        if (c) { used.add(c.id); plan.superseded[f.id] = c; plan.closeupOf[c.id] = f; }
+      }
+    }
+    for (const f of fulls) if (!plan.superseded[f.id]) plan.needsCloseup.add(f.id);
+    for (const cb of list.filter(r => r.type === 'shg_cash_book')) {
+      const same = att.find(a => a.photo_id === cb.photo_id);
+      plan.memberFor[cb.id] = same ? (plan.superseded[same.id] || same)
+        : closeups.find(c => date(c) && date(c) === normDate(cb.data.meeting_date)) || (closeups.length === 1 ? closeups[0] : null);
+    }
+  }
+  return plan;
+}
+
+// ─── Crop and rotate a photo before sending ───
+// Opens a full-screen editor. Resolves with a JPEG blob, or null if cancelled.
+function editPhoto(file) {
+  return new Promise(async resolve => {
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch (e) { alert(LT('यह फोटो खुल नहीं पाई', 'Could not open this photo')); resolve(null); return; }
+    const MAX = 2576;
+    let src = null;   // the photo at the current rotation (canvas)
+    let crop = { x: 0, y: 0, w: 1, h: 1 };   // fraction of `src`
+    let angle = 0;
+    const box = document.createElement('div');
+    box.className = 'editor';
+    box.innerHTML = `<div class="editor-top">
+        <button type="button" data-a="left">↺ ${T('बाएँ घुमाएँ', 'Rotate left')}</button><button type="button" data-a="right">↻ ${T('दाएँ घुमाएँ', 'Rotate right')}</button>
+        <button type="button" data-a="reset">${T('पूरी फोटो', 'Whole photo')}</button></div>
+      <div class="editor-stage"><canvas></canvas></div>
+      <p class="editor-hint">${T('कोनों को खींचकर सिर्फ ज़रूरी हिस्सा चुनें', 'Drag the corners to keep only the part you need')}</p>
+      <div class="editor-bottom"><button type="button" data-a="cancel">${T('रद्द करें', 'Cancel')}</button>
+        <button type="button" class="primary" data-a="ok">✔ ${T('ठीक है', 'Done')}</button></div>`;
+    document.body.append(box);
+    document.body.classList.add('editing');
+    const canvas = box.querySelector('canvas'), ctx = canvas.getContext('2d'), stage = box.querySelector('.editor-stage');
+
+    function rotateSrc() {
+      const big = Math.max(bmp.width, bmp.height), scale = Math.min(1, 3200 / big);
+      const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+      const c = document.createElement('canvas');
+      const turned = angle % 180 !== 0;
+      c.width = turned ? h : w; c.height = turned ? w : h;
+      const g = c.getContext('2d');
+      g.translate(c.width / 2, c.height / 2); g.rotate(angle * Math.PI / 180);
+      g.drawImage(bmp, -w / 2, -h / 2, w, h);
+      src = c;
+    }
+    let view = { s: 1, ox: 0, oy: 0 };   // display scale and offset
+    function draw() {
+      const W = stage.clientWidth, H = stage.clientHeight, dpr = window.devicePixelRatio || 1;
+      canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const s = Math.min((W - 40) / src.width, (H - 40) / src.height);
+      view = { s, ox: (W - src.width * s) / 2, oy: (H - src.height * s) / 2 };
+      ctx.fillStyle = '#111'; ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(src, view.ox, view.oy, src.width * s, src.height * s);
+      const r = rect();
+      ctx.fillStyle = 'rgba(0,0,0,.55)';
+      ctx.fillRect(view.ox, view.oy, src.width * s, r.y - view.oy);
+      ctx.fillRect(view.ox, r.y + r.h, src.width * s, view.oy + src.height * s - r.y - r.h);
+      ctx.fillRect(view.ox, r.y, r.x - view.ox, r.h);
+      ctx.fillRect(r.x + r.w, r.y, view.ox + src.width * s - r.x - r.w, r.h);
+      ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 2; ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = '#ffd54a';
+      for (const [x, y] of corners(r)) ctx.fillRect(x - 9, y - 9, 18, 18);
+    }
+    const rect = () => ({ x: view.ox + crop.x * src.width * view.s, y: view.oy + crop.y * src.height * view.s,
+                          w: crop.w * src.width * view.s, h: crop.h * src.height * view.s });
+    const corners = r => [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]];
+
+    let drag = null;
+    const pos = e => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    canvas.addEventListener('pointerdown', e => {
+      const [px, py] = pos(e), r = rect();
+      const i = corners(r).findIndex(([x, y]) => Math.hypot(x - px, y - py) < 36);
+      if (i >= 0) drag = { corner: i };
+      else if (px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h) drag = { move: true, px, py, c: { ...crop } };
+      else return;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const [px, py] = pos(e);
+      const fx = Math.min(1, Math.max(0, (px - view.ox) / (src.width * view.s)));
+      const fy = Math.min(1, Math.max(0, (py - view.oy) / (src.height * view.s)));
+      const MIN = 0.08;
+      if (drag.move) {
+        const dx = (px - drag.px) / (src.width * view.s), dy = (py - drag.py) / (src.height * view.s);
+        crop.x = Math.min(1 - crop.w, Math.max(0, drag.c.x + dx));
+        crop.y = Math.min(1 - crop.h, Math.max(0, drag.c.y + dy));
+      } else {
+        let x1 = crop.x, y1 = crop.y, x2 = crop.x + crop.w, y2 = crop.y + crop.h;
+        if (drag.corner % 2 === 0) x1 = Math.min(fx, x2 - MIN); else x2 = Math.max(fx, x1 + MIN);
+        if (drag.corner < 2) y1 = Math.min(fy, y2 - MIN); else y2 = Math.max(fy, y1 + MIN);
+        crop = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+      }
+      draw();
+    });
+    const end = () => { drag = null; };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    const onResize = () => draw();
+    window.addEventListener('resize', onResize);
+
+    function close(result) {
+      window.removeEventListener('resize', onResize);
+      box.remove();
+      document.body.classList.remove('editing');
+      resolve(result);
+    }
+    box.addEventListener('click', async e => {
+      const a = e.target.closest('button')?.dataset.a;
+      if (a === 'left' || a === 'right') { angle = (angle + (a === 'left' ? 270 : 90)) % 360; rotateSrc(); crop = { x: 0, y: 0, w: 1, h: 1 }; draw(); }
+      else if (a === 'reset') { crop = { x: 0, y: 0, w: 1, h: 1 }; draw(); }
+      else if (a === 'cancel') close(null);
+      else if (a === 'ok') {
+        // Cut from the full-resolution photo (not the screen copy).
+        const sw = crop.w * src.width, sh = crop.h * src.height;
+        const s = Math.min(1, MAX / Math.max(sw, sh));
+        const out = document.createElement('canvas');
+        out.width = Math.round(sw * s); out.height = Math.round(sh * s);
+        out.getContext('2d').drawImage(src, crop.x * src.width, crop.y * src.height, sw, sh, 0, 0, out.width, out.height);
+        out.toBlob(b => close(b), 'image/jpeg', 0.9);
+      }
+    });
+    rotateSrc();
+    requestAnimationFrame(draw);
+  });
+}
+
+// ─── Photos chosen but not yet sent (previews with crop/rotate and remove) ───
+// makePicker(previewsEl, countEl) → { items: [Blob|File], add(files), lock(), render() }
+function makePicker(previews, count, onChange = () => {}) {
+  const items = [];
+  let locked = false;
+  function render() {
+    previews.innerHTML = '';
+    items.forEach((file, i) => {
+      const div = document.createElement('div');
+      div.className = 'preview';
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(file);
+      div.append(img);
+      if (!locked) {
+        const x = document.createElement('button');
+        x.type = 'button'; x.className = 'preview-x'; x.textContent = '✕';
+        x.title = LT('हटाएँ', 'Remove');
+        x.onclick = () => { items.splice(i, 1); render(); };
+        const c = document.createElement('button');
+        c.type = 'button'; c.className = 'preview-crop';
+        c.innerHTML = '✂️ ' + T('काटें / घुमाएँ', 'Crop / rotate');
+        c.onclick = async () => { const b = await editPhoto(items[i]); if (b) { items[i] = b; render(); } };
+        div.append(x, c);
+      }
+      previews.append(div);
+    });
+    if (count) {
+      count.innerHTML = items.length
+        ? T(`${items.length} फोटो — और जोड़ सकते हैं। ज़रूरत हो तो ✂️ से फोटो काटें या घुमाएँ।`,
+            `${items.length} photo(s) — you can add more. Use ✂️ to crop or rotate a photo if needed.`)
+        : T('कोई फोटो नहीं', 'No photos yet');
+    }
+    onChange(items);
+  }
+  render();
+  return {
+    items, render,
+    add(files) { for (const f of files) items.push(f); render(); },
+    lock() { locked = true; render(); },
+    unlock() { locked = false; render(); },
+    isLocked: () => locked,
+    clear() { items.splice(0); locked = false; render(); },
+  };
+}
+
+// Cells where the close-up and the whole-sheet photo were read differently (e.g. an amount
+// one row up or down): returns the field paths, e.g. ["members[2].savings", ...].
+function closeupDiffs(close, full) {
+  const a = close.members || [], b = full.members || [], out = [];
+  const keys = ['attendance', ...(close.columns_present || [])];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (!a[i]) continue;
+    for (const k of keys) if (String(a[i][k] ?? '') !== String((b[i] || {})[k] ?? '')) out.push(`members[${i}].${k}`);
+  }
+  return out;
 }

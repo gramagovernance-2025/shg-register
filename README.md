@@ -13,11 +13,13 @@ function that reads photos with Claude). No server to rent.
 | `login.html` | Login. CMs type only the shared password; "Team login" adds an email field for team accounts |
 | `index.html` | New meeting: details + photos (camera/gallery), shrunk on the phone, uploaded to Supabase |
 | `meeting.html` | Results for one meeting: photos, editable tables, yellow = unsure, red = totals don't add up, Save/Retry |
+| `mine.html` | "My meetings": every meeting sent from this phone, with what is still to check |
 | `all.html` | All meetings, totals (incl. API tokens and estimated cost), CSV downloads |
 | `config.js` | Supabase project address + public key + shared CM login email |
 | `app.js`, `style.css`, `partners_logo.jpg` | Shared code, styling, logos |
 | `supabase/schema.sql` | Database tables, security rules, photo storage. Run once. |
 | `supabase/functions/process-photo/` | Reads a photo with Claude (`index.ts`) using the prompts/columns in `prompts.ts` |
+| `supabase/functions/process-photo/ldp.js` | Member-table columns, LDP cash-book lines and all arithmetic checks — ONE copy, used by the function and the website |
 
 ## One-time setup
 
@@ -51,8 +53,17 @@ To try it on the laptop before GitHub: in this folder run `python3 -m http.serve
 http://localhost:8090/login.html (it talks to the real Supabase project).
 
 ## Changing columns
-Edit the prompt + schema in `supabase/functions/process-photo/prompts.ts` (then redeploy, step 4),
-and the matching form fields in `meeting.html` and CSV columns in `all.html`.
+Member-table columns and cash-book lines are listed in `supabase/functions/process-photo/ldp.js`
+(prompts, forms, checks and CSVs all read them from there). Other prompt changes: `prompts.ts`.
+After a change: redeploy the function (step 4) AND push the website.
+
+## LDP register (printed लेन-देन प्रपत्र), from 9 Dec 2026
+- A whole-sheet photo gives two tables: the member table and the cash / bank book.
+- CMs also take a close-up of the member table. The classifier marks it (`photo_view =
+  member_table_closeup`); the website then uses the close-up's member table and hides the one
+  from the whole-sheet photo (also in CSVs). Cells the two photos read differently are yellow.
+- If there is no close-up, the meeting page asks for one.
+- Records saved before 9 Dec (older member-table format) are converted on the fly (`normalizeMember`).
 
 ## Notes
 - Photos are read in parallel (each photo is a separate function run), so a demo burst is limited only
