@@ -125,8 +125,16 @@ const FORMAT_TITLES = {
   handwritten_table: ['सदस्य तालिका (कॉपी)', 'Member table (notebook)'],
   name_list: ['उपस्थित सदस्यों की सूची', 'List of members present'],
 };
-const recordTitle = r => (r.type === 'meeting_attendance_table' && FORMAT_TITLES[(r.data || {}).register_format])
-  || RECORD_TITLES[r.type] || [r.type, r.type];
+const recordTitle = r => {
+  if (r.type === 'meeting_attendance_table') {
+    const d = r.data || {};
+    // The CM can say a page is a name list / signature page, or that it is the savings table after all.
+    if (d.page_role === 'list') return ['हस्ताक्षर / नाम सूची पेज', 'Signature / name-list page'];
+    if (d.page_role === 'table' && d.register_format === 'name_list') return FORMAT_TITLES.handwritten_table;
+    if (FORMAT_TITLES[d.register_format]) return FORMAT_TITLES[d.register_format];
+  }
+  return RECORD_TITLES[r.type] || [r.type, r.type];
+};
 const ATTENDANCE_STYLES = {
   pa_marks: ['P / A', 'P / A'], tick_cross: ['✓ / ✗', '✓ / ✗'], signature: ['हस्ताक्षर', 'signatures'],
   present_list: ['सिर्फ उपस्थित के नाम', 'names of those present'], none: ['नहीं लिखी', 'not shown'],
@@ -478,4 +486,54 @@ function closeupDiffs(close, full) {
     for (const k of keys) if (String(a[i][k] ?? '') !== String((b[i] || {})[k] ?? '')) out.push(`members[${i}].${k}`);
   }
   return out;
+}
+
+// ─── Same meeting sent twice: same VO + SHG (or CLF) + meeting date ───
+// Names are compared without capitals, spaces or punctuation ("Anand VO" = "anand  vo").
+const normKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]/g, '');
+const meetingKey = s => s.meeting_date
+  ? [isClf(s) ? 'clf' : 'shg', normKey(isClf(s) ? s.clf_name : s.vo_name), normKey(isClf(s) ? '' : s.shg_name), s.meeting_date].join('|')
+  : '';
+
+// ─── Attendance: a signature / name-list page and the savings table of one meeting ───
+// A page counts as a name list if the CM said so (data.page_role), or else if it was read as one.
+function isNameList(r) {
+  const d = r.data || {};
+  if (d.page_role) return d.page_role === 'list';
+  return d.register_format === 'name_list';
+}
+const normName = s => String(s || '').toLowerCase().replace(/[^a-zऀ-ॿ]/g, '');
+// Same person: names equal, or (when the S.No. already matches) the first letters agree.
+function namesMatch(a, b, loose) {
+  const pairs = [[normName(a.name), normName(b.name), 3], [normName(a.name_hi), normName(b.name_hi), 3]];
+  return pairs.some(([x, y, n]) => x && y && (x === y || (loose && x.slice(0, n) === y.slice(0, n))));
+}
+// Rows for the attendance export of ONE meeting (records in page order). Members of a name-list
+// page are joined to the savings table by S.No. (names are often read a little differently on the
+// two pages, so the list name is kept for checking), or by name when there is no S.No.; the rest
+// are kept as "list_only" rows. Returns [{ r, m, kind: 'member'|'totals'|'list_only', list: [{r, m}] }].
+function mergeAttendance(recs) {
+  const tables = recs.filter(r => !isNameList(r)), lists = recs.filter(isNameList);
+  const out = [];
+  if (!tables.length) {   // only name lists: export them as they are
+    for (const r of lists) (r.data.members || []).forEach(m => out.push({ r, m, kind: 'member', list: [] }));
+    return out;
+  }
+  const main = [], totals = [];
+  for (const r of tables) {
+    (r.data.members || []).forEach(m => { const row = { r, m, kind: 'member', list: [] }; out.push(row); main.push(row); });
+    if (r.data.totals_row) totals.push({ r, m: r.data.totals_row, kind: 'totals', list: [] });
+  }
+  const extra = [];
+  for (const r of lists) {
+    const free = main.slice();   // each table row is matched at most once per list page
+    for (const m of r.data.members || []) {
+      const sn = Number(m.serial_number) || 0;
+      let k = sn ? free.findIndex(x => Number(x.m.serial_number) === sn) : -1;
+      if (k < 0 && !sn) k = free.findIndex(x => namesMatch(x.m, m, false));
+      if (k >= 0) { free[k].list.push({ r, m }); free.splice(k, 1); }
+      else extra.push({ r, m, kind: 'list_only', list: [] });
+    }
+  }
+  return out.concat(extra, totals);
 }

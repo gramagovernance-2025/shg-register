@@ -162,6 +162,10 @@ function render() {
   });
   const lf = document.getElementById('level-filter').value;
   const shown = subs.filter(s => lf === 'all' || (isClf(s) ? 'clf' : 'shg') === lf);
+  // Possible repeats: same VO + SHG (or CLF) + meeting date sent more than once (from any phone).
+  const keyCount = {};
+  for (const s of subs) { const k = meetingKey(s); if (k) keyCount[k] = (keyCount[k] || 0) + 1; }
+  const isRepeat = s => keyCount[meetingKey(s)] > 1;
   document.getElementById('rows').innerHTML = shown.length ? shown.map(s => {
     const { photos: ph, recs } = bySub(s.id);
     const pending = ph.filter(p => p.status === 'queued' || p.status === 'processing').length;
@@ -182,7 +186,7 @@ function render() {
       <td>${ph.length}</td><td>${recs.length}</td>
       <td>${confirmed.length} / ${recs.length}</td>
       <td>${flagged ? '⚠ ' + flagged : ''}</td>
-      <td>${pending ? '⏳ ' + pending + ' ' + T('बाकी', 'waiting') + ' ' : ''}${failed ? `<span class="error">❌ ${failed} ${T('नहीं पढ़ पाए', 'failed')}</span> ` : ''}${retake ? `<span class="error">📷 ${retake} ${T('दोबारा लें', 'retake')}</span>` : ''}</td>
+      <td>${isRepeat(s) ? `<span class="error" title="${T('यही VO, समूह और तारीख एक से ज़्यादा बार भेजी गई', 'Same VO, SHG and date sent more than once')}">🔁 ${T('दोहराव?', 'Repeat?')}</span> ` : ''}${pending ? '⏳ ' + pending + ' ' + T('बाकी', 'waiting') + ' ' : ''}${failed ? `<span class="error">❌ ${failed} ${T('नहीं पढ़ पाए', 'failed')}</span> ` : ''}${retake ? `<span class="error">📷 ${retake} ${T('दोबारा लें', 'retake')}</span>` : ''}</td>
     </tr>${view}`;
   }).join('') : `<tr><td colspan="10">${T('अभी कोई बैठक नहीं।', 'No submissions yet.')}</td></tr>`;
 
@@ -200,6 +204,7 @@ function render() {
     box('पुष्टि हुए रिकॉर्ड', 'Records confirmed', `${records.filter(r => r.confirmed).length} / ${records.length}`) +
     box('टोकन (इनपुट / आउटपुट)', 'Tokens (in / out)', `${(inTok / 1000).toFixed(0)}k / ${(outTok / 1000).toFixed(0)}k`) +
     (removedCount ? box('हटाई गई बैठकें', 'Deleted meetings', removedCount) : '') +
+    (subs.some(isRepeat) ? box('संभावित दोहराव (बैठकें)', 'Possible repeats (meetings)', subs.filter(isRepeat).length) : '') +
     box('अनुमानित API खर्च', 'Est. API cost', '$' + cost.toFixed(2) + (read ? ` <small>(~$${(cost / Math.max(photos.filter(p => p.input_tokens).length, 1)).toFixed(3)}/photo)</small>` : ''));
 }
 
@@ -226,7 +231,44 @@ function txt(col, en, hi) {
 }
 const joined = a => (a && a.length ? a.join(' | ') : null);
 
+// Attendance: one row per member per meeting. A signature / name-list page of the same meeting is
+// joined to the savings table (by S.No., or by name) instead of listing the members twice.
+function attendanceRows() {
+  const out = [];
+  const pageNo = r => (photos.find(p => p.id === r.photo_id) || {}).page_no || 0;
+  for (const s of [...subs].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+    const recs = records.filter(r => r.submission_id === s.id && r.type === 'meeting_attendance_table')
+      .sort((a, b) => pageNo(a) - pageNo(b) || String(a.created_at).localeCompare(String(b.created_at)));
+    let n = 0;
+    for (const { r, m, kind, list } of mergeAttendance(recs)) {
+      const d = r.data || {}, isTotal = kind === 'totals';
+      // Columns the page does not have are left empty (not 0). Other notebook columns go
+      // in other_columns as "heading: amount | …". The written totals row comes last.
+      const cols = new Set(d.columns_present || []), others = d.other_headings || [];
+      const fromList = list.map(x => x.m.attendance).find(a => a) || '';
+      out.push({ ...base(r),
+        row_type: isTotal ? 'totals_as_written' : kind === 'list_only' ? 'list_only' : 'member',
+        row_no: isTotal ? '' : ++n, serial_written: isTotal ? '' : (m.serial_number || ''),
+        ...(isTotal ? txt('member_name', 'TOTALS ROW (as written)', 'जोड़ (जैसा लिखा)') : txt('member_name', m.name, m.name_hi)),
+        attendance: isTotal ? (m.present_count || '') : (m.attendance || fromList),
+        attendance_on_list_page: isTotal ? '' : (list.length ? (fromList || 'on list') : ''),
+        sources: isTotal ? '' : kind === 'list_only' ? 'list page only (not matched to the savings table)'
+          : isNameList(r) ? 'list page' : list.length ? 'table + list page' : 'table',
+        list_photo_no: [...new Set(list.map(x => pageNo(x.r)))].join(', '),
+        ...txt('name_on_list_page', list.map(x => x.m.name).filter(Boolean).join(' / ') || null,
+          list.map(x => x.m.name_hi).filter(Boolean).join(' / ') || null),
+        list_name_matches: list.length ? (list.every(x => namesMatch(m, x.m, true)) ? 'yes' : 'no — check') : '',
+        register_format: d.register_format, attendance_style: d.attendance_style, photo_view: d.photo_view || '',
+        ...Object.fromEntries(LDP.MEMBER_COLS.map(([k]) => [k, cols.has(k) && !isNameList(r) ? m[k] : ''])),
+        other_columns: others.map((h, j) => `${h}: ${(m.other_amounts || [])[j] ?? ''}`).join(' | '),
+        row_adds_up: isTotal || isNameList(r) ? '' : (LDP.memberRowBad(d, m) ? 'no' : 'yes') });
+    }
+  }
+  return out;
+}
+
 function exportCsv(kind) {
+  if (kind === 'attendance') { downloadCsv(kind, attendanceRows()); return; }
   const out = [];
   const ordered = [...records].sort((a, b) => {
     const sa = subs.find(x => x.id === a.submission_id), sb_ = subs.find(x => x.id === b.submission_id);
@@ -234,21 +276,7 @@ function exportCsv(kind) {
   });
   for (const r of ordered) {
     const d = r.data || {};
-    if (kind === 'attendance' && r.type === 'meeting_attendance_table') {
-      // Columns the page does not have are left empty (not 0). Other notebook columns go
-      // in other_columns as "heading: amount | …". The written totals row comes last.
-      const cols = new Set(d.columns_present || []), others = d.other_headings || [];
-      const row = (m, i, isTotal) => ({ ...base(r), row_type: isTotal ? 'totals_as_written' : 'member',
-        row_no: isTotal ? '' : i + 1, serial_written: isTotal ? '' : (m.serial_number || ''),
-        ...(isTotal ? txt('member_name', 'TOTALS ROW (as written)', 'जोड़ (जैसा लिखा)') : txt('member_name', m.name, m.name_hi)),
-        attendance: isTotal ? (m.present_count || '') : m.attendance,
-        register_format: d.register_format, attendance_style: d.attendance_style, photo_view: d.photo_view || '',
-        ...Object.fromEntries(LDP.MEMBER_COLS.map(([k]) => [k, cols.has(k) ? m[k] : ''])),
-        other_columns: others.map((h, j) => `${h}: ${(m.other_amounts || [])[j] ?? ''}`).join(' | '),
-        row_adds_up: isTotal ? '' : (LDP.memberRowBad(d, m) ? 'no' : 'yes') });
-      (d.members || []).forEach((m, i) => out.push(row(m, i, false)));
-      if (d.totals_row) out.push(row(d.totals_row, 0, true));
-    } else if (kind === 'minutes' && r.type === 'meeting_minutes') {
+    if (kind === 'minutes' && r.type === 'meeting_minutes') {
       const f = d.financial_summary || {};
       out.push({ ...base(r), members_present: d.members_present, members_absent: d.members_absent,
         opening_savings: f.opening_savings, today_collection: f.today_collection, closing_balance: f.closing_balance,

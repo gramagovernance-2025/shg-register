@@ -92,9 +92,11 @@
       .filter(([, k]) => has(k)).map(([key]) => key);
     const zero = () => Object.fromEntries(MEMBER_COLS.map(([k]) => [k, 0]));
     const s = d.summary || {};
+    // A page with no amount in any row (e.g. a signature page) is a list of names, not a savings table.
+    const money = old.some(m => ['previous_savings', 'today_savings', 'total_savings'].some(k => Number(m[k]) > 0));
     return {
-      register_format: columns_present.length ? 'handwritten_table' : 'name_list',
-      attendance_style: columns_present.length ? 'pa_marks' : 'present_list',
+      register_format: money ? 'handwritten_table' : 'name_list',
+      attendance_style: money ? 'pa_marks' : 'present_list',
       meeting_date: d.meeting_date ?? null, meeting_number: d.meeting_number ?? null,
       vo_name_hi: '', register_page_number: 0,
       low_confidence_fields: (d.low_confidence_fields || []).map(f => f.replace('.today_savings', '.savings')),

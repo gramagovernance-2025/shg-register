@@ -93,6 +93,7 @@
         <textarea name="notes" rows="2"></textarea>
       </label>
 
+      <div id="dup-box" class="dup-box" hidden></div>
       <button id="submit-btn" class="primary" type="submit"><span class="l-hi">भेजें</span><span class="l-en">Submit</span></button>
       <p id="upload-status" class="hint"></p>
     </form>
@@ -166,6 +167,28 @@ function renderPick() {
                                      : T('इस फोन से अभी कोई बैठक नहीं भेजी गई।', 'No meetings have been sent from this phone yet.')}</p>`;
 }
 
+// ─── "This meeting was already sent" box ───
+let dupChoice = {};
+function showDup(dup) {
+  const box = document.getElementById('dup-box');
+  box.innerHTML = `<p>⚠ ${T('यह बैठक इस फोन से पहले भी भेजी गई है:', 'This meeting was already sent from this phone:')}<br>
+      <strong>${meetingLine(dup)}</strong> · ${photoCount(dup)} ${T('फोटो', 'photos')} · ${T('भेजा', 'sent')} ${fmtTime(dup.created_at)}
+      (<a href="meeting.html?id=${dup.id}" target="_blank">${T('देखें', 'view')}</a>)</p>
+    <p>${T('क्या करना है?', 'What would you like to do?')}</p>
+    <button type="button" class="primary" onclick="chooseDup('${dup.id}', 'add')">${T('उसी बैठक में ये फोटो जोड़ें', 'Add these photos to that meeting')}</button>
+    <button type="button" onclick="chooseDup('${dup.id}', 'replace')">🔄 ${T('पुरानी हटाकर नई भेजें', 'Replace the earlier upload')}</button>
+    <button type="button" onclick="chooseDup('${dup.id}', 'new')">${T('अलग बैठक है — नई भेजें', 'It is a different meeting — send as new')}</button>`;
+  box.hidden = false;
+  box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+function hideDup() { document.getElementById('dup-box').hidden = true; }
+function chooseDup(id, choice) {
+  if (choice === 'replace' && !confirm(LT('पुरानी बैठक की सभी फोटो और तालिकाएँ हट जाएँगी, और ये नई फोटो भेजी जाएँगी। ठीक है?',
+    'All photos and tables of the earlier upload will be removed and these photos sent instead. OK?'))) return;
+  dupChoice = { id, choice };
+  document.getElementById('submit-form').requestSubmit();
+}
+
 (async function () {
   await requireLogin();
 
@@ -189,17 +212,36 @@ function renderPick() {
     input.addEventListener('change', () => { picker.add([...input.files]); input.value = ''; });
   }
   document.getElementById('pick-search').addEventListener('input', renderPick);
+  document.getElementById('details').addEventListener('input', () => { dupChoice = {}; hideDup(); });
 
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (mode === 'add' && !submissionId && !pickedId) { alert(LT('कृपया बैठक चुनें', 'Please choose the meeting')); return; }
     if (!chosen.length) { alert(LT('कृपया फोटो जोड़ें', 'Please add a photo')); return; }
+    // Same meeting already sent from this phone? Ask once: add to it, replace it, or keep both.
+    let addTo = null, replaceId = null;
+    if (!submissionId && mode === 'new') {
+      const f = Object.fromEntries(new FormData(form).entries());
+      const key = meetingKey({ level, vo_name: f.vo_name, shg_name: f.shg_name, meeting_date: f.meeting_date,
+        clf_name: level === 'clf' ? (f.clf_id === 'new' ? f.clf_new : (clfs.find(c => c.id === f.clf_id) || {}).name) : '' });
+      const dup = key && mine.find(s => meetingKey(s) === key);
+      if (dup && dup.id !== dupChoice.id) { showDup(dup); return; }
+      if (dup && dupChoice.choice === 'add') addTo = dup.id;
+      if (dup && dupChoice.choice === 'replace') replaceId = dup.id;
+    }
+    hideDup();
     btn.disabled = true;
     picker.lock();   // uploading: keep the list fixed so a retry does not send duplicates
     document.getElementById('mode-new').disabled = document.getElementById('mode-add').disabled = true;
 
     try {
-      if (!submissionId && mode === 'new') {
+      if (!submissionId && addTo) {
+        // Add the photos to the earlier meeting, numbered after its photos.
+        const { data, error } = await sb.from('photos').select('page_no').eq('submission_id', addTo);
+        if (error) throw error;
+        firstPage = Math.max(0, ...(data || []).map(p => p.page_no || 0)) + 1;
+        submissionId = addTo;
+      } else if (!submissionId && mode === 'new') {
         const f = Object.fromEntries(new FormData(form).entries());
         localStorage.setItem('last_details', JSON.stringify({ cm_name: f.cm_name, vo_name: f.vo_name, shg_name: f.shg_name }));
         status.innerHTML = T('सहेज रहे हैं…', 'Saving…');
@@ -219,6 +261,14 @@ function renderPick() {
         if (error) throw error;
         submissionId = data.id;
         rememberMeeting(submissionId);
+        if (replaceId) {
+          // The earlier upload is hidden (not erased) — the team can bring it back.
+          const { data: { session } } = await sb.auth.getSession();
+          const { error: e2 } = await sb.from('submissions')
+            .update({ removed_at: new Date().toISOString(), removed_by: session.user.id }).eq('id', replaceId);
+          if (e2) console.error(e2);
+          mine = mine.filter(x => x.id !== replaceId);
+        }
       } else if (!submissionId) {
         // Earlier meeting: number the new photos after the ones already there.
         const { data, error } = await sb.from('photos').select('page_no').eq('submission_id', pickedId);

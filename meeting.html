@@ -326,6 +326,7 @@ function recordForm(r, savedId) {
       'Read from the whole-page photo — rows may have slipped, check carefully. Better: add a close-up photo of the member table (see above).')}</p>` : ''}
     ${diffRows.length ? `<p class="closeup-note">🔍 ${T(`पास वाली और पूरे पन्ने वाली फोटो में ये पंक्तियाँ अलग पढ़ी गईं: ${diffRows.join(', ')}। पीले खाने रजिस्टर से मिलाएँ।`,
       `The close-up and the whole-page photo were read differently in rows ${diffRows.join(', ')}. Check the yellow cells against the register.`)}</p>` : ''}
+    ${r.type === 'meeting_attendance_table' ? pageRoleNote(r) : ''}
     ${fl.length ? `<ul class="flags">${fl.map(([hi, en]) => `<li>⚠ ${T(esc(hi), esc(en))}</li>`).join('')}</ul>` : ''}
     ${r.type === 'clf_loan_repayment' ? '' : `<div class="row2">
       <label>${T('तारीख', 'Date')} ${field('meeting_date', d.meeting_date, lc)}</label>
@@ -334,6 +335,26 @@ function recordForm(r, savedId) {
     ${FORMS[r.type] ? FORMS[r.type](d, lc) : ''}
     ${saveBtn}
   </form>`;
+}
+
+// Signature / name-list page: its names are joined to the savings table of the same meeting in the
+// Excel download (not counted twice). The CM can correct the app's guess either way.
+function pageRoleNote(r) {
+  const others = records.filter(x => x.type === 'meeting_attendance_table' && x.id !== r.id && !plan.superseded[x.id]);
+  if (isNameList(r)) return `<p class="list-note">📝 ${T('यह हस्ताक्षर / नाम सूची वाला पेज है। Excel में इसके नाम इसी बैठक की बचत वाली तालिका से जोड़े जाएँगे — सदस्य दो बार नहीं गिने जाएँगे।',
+      'This is a signature / name-list page. In the Excel download its names are joined to the savings table of this meeting — members are not counted twice.')}<br>
+    <button type="button" class="small-btn" onclick="setPageRole('${r.id}', 'table')">${T('नहीं, यह बचत वाली सदस्य तालिका है', 'No, this is the savings table')}</button></p>`;
+  if (!others.length) return '';
+  return `<p class="list-note">${T('इस बैठक में एक से ज़्यादा सदस्य सूचियाँ हैं।', 'This meeting has more than one member list.')}
+    <button type="button" class="small-btn" onclick="setPageRole('${r.id}', 'list')">📝 ${T('यह हस्ताक्षर / नाम सूची पेज है', 'This is a signature / name-list page')}</button></p>`;
+}
+async function setPageRole(id, role) {
+  const r = records.find(x => x.id === id);
+  if (dirty && !confirm(LT('तालिकाओं में बिना सेव किए बदलाव हैं, वे हट जाएँगे। आगे बढ़ें?', 'Unsaved changes in the tables will be lost. Continue?'))) return;
+  const { error } = await sb.from('records').update({ data: { ...r.data, page_role: role } }).eq('id', id);
+  if (error) { alert(LT('सेव नहीं हुआ: ', 'Could not save: ') + error.message); return; }
+  dirty = false;
+  await load();
 }
 
 // Server messages (stored in English) shown in Hindi

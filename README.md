@@ -64,6 +64,18 @@ After a change: redeploy the function (step 4) AND push the website.
   from the whole-sheet photo (also in CSVs). Cells the two photos read differently are yellow.
 - If there is no close-up, the meeting page asks for one.
 - Records saved before 9 Dec (older member-table format) are converted on the fly (`normalizeMember`).
+  A page with no amount in any row is treated as a name list.
+
+## Repeats and signature pages, from 10 Dec 2026
+- **Same meeting sent twice:** on "नई बैठक", if this phone already sent the same VO + SHG (or CLF) +
+  meeting date (ignoring capitals, spaces, punctuation), the CM chooses: add the photos to that meeting,
+  replace it (the old one is hidden like "बैठक हटाएँ"), or send as a different meeting. Only this phone's
+  meetings are checked. The team page marks repeats from any phone (🔁) and counts them.
+- **Signature / name-list pages:** in the attendance CSV, a list page's members are joined to the savings
+  table of the same meeting by S.No. (or by name if there is no S.No.), so members are not counted twice.
+  New columns: `sources`, `list_photo_no`, `name_on_list_page`, `list_name_matches`, `attendance_on_list_page`;
+  `row_type = list_only` for list members with no matching row. On the meeting page the CM can mark a page
+  as a list page, or say it is the savings table after all (`data.page_role`).
 
 ## Notes
 - Photos are read in parallel (each photo is a separate function run), so a demo burst is limited only

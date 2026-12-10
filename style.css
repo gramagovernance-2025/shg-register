@@ -152,7 +152,7 @@ table.loan td:first-child input.name { width: 8em; min-width: 0; display: inline
 /* Photo previews: remove (✕) and crop/rotate (✂️) */
 .preview img { width: 110px; height: 146px; }
 .preview .preview-x { position: absolute; top: 2px; right: 2px; padding: 2px 8px; }
-.preview .preview-crop { position: absolute; left: 2px; right: 2px; bottom: 2px; padding: 4px 2px; font-size: .72em; line-height: 1.2; }
+.preview .preview-crop { position: absolute; top: auto; left: 2px; right: 2px; bottom: 2px; padding: 4px 2px; font-size: .72em; line-height: 1.2; }
 
 /* Full-screen crop / rotate editor */
 body.editing { overflow: hidden; }
@@ -200,3 +200,11 @@ table.members tr.mismatch td.rowno, table.members tr.mismatch td:nth-child(2) { 
 table.members tr.sum-row.written td:nth-child(-n+2) { background: #f3f7f5; }
 table.members tr.sum-row.calc td:nth-child(-n+2) { background: #f8f9fb; }
 @media (max-width: 520px) { table.edit.members td:nth-child(2) { min-width: 120px; } table.edit.members input.name { min-width: 110px; } }
+
+/* Same meeting already sent: choose what to do */
+.dup-box { background: #fff4d6; border: 2px solid #e3a52b; border-radius: 10px; padding: 12px; margin: 12px 0; }
+.dup-box p { margin: 0 0 8px; }
+.dup-box button { display: block; width: 100%; margin-top: 8px; }
+/* Signature / name-list page */
+.list-note { background: #eef4f1; border-radius: 8px; padding: 8px 10px; font-size: .92em; }
+.list-note button { margin-top: 6px; }
